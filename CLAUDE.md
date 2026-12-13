@@ -380,9 +380,12 @@ narrator's last reading). What the board does to the game, all verified live:
 - **Whether a dice fits** is `Combat.dicematchesslot(value, slot)` on each open slot (the game's
   rule: no to 1 on EVEN, no to 4 on MAX3). `isdicevalidonequipment` is not that test: it said yes to
   a 1 on an even-only card and no to every dice on the Witch's book. Once one dice is on a DOUBLES
-  card, only the same number fits. Countdowns and combinations take any dice; a shocked card takes
-  what `CardText.ShockAccepts` says; the Witch's book only the numbers of its written, available
-  pages.
+  card, only the same number fits. A COMBINATION slot answers for itself:
+  `elements.Combination.acceptsdicevalue(value, card)` is the place the value would fill, -1 for
+  none (its string, `Combination.getstring(card)`, marks filled places "_"; the dice placed are kept
+  there, not in `assigneddice`, whose one entry stays null, so "needs 1 more" counts the "_").
+  Countdowns take any dice; a shocked card takes what `CardText.ShockAccepts` says; the Witch's
+  book only the numbers of its written, available pages.
 - **A burning dice** costs its health when picked up (`Dice.applyburntoowner()`, which the game
   calls on a grab): the mod calls it right before the drop. The drop alone put the fire out for
   free (seen 2026-12-13).
@@ -408,11 +411,43 @@ narrator's last reading). What the board does to the game, all verified live:
   DICE (Y): Do 1 damage", while `SpellbookPublic.canthrowdice`). Her book never takes the number of
   an empty page ("Dice doesn't fit!"), and a dice dropped over the strip did nothing. Y threw the
   lowest dice both times it was tried: **HYPOTHESIS** that it always does.
+- **The Reunion Robot plays with coins** (`Rules.reunioncoinmode`, `Screens/Coins.cs`): a coin is
+  a dice, tails odd and heads even, silver 1-2 and gold 5-6 (Equipment.hx's coin-mode messages).
+  Only the player's dice are coins (the enemy rolled 5, 4, 6, 4) and only cards named "...@coin"
+  have coin slots ("NEEDS MATCH" is COMBINATION "77": any coin, then the rest must match it).
+  Its panel (skillcard `robot_flip`, `RobotFlipPanel`) flips a coin into a heads or a tails row
+  (`Fighter.coins_heads` / `coins_tails` against `Reunion.getheadstarget(fighter)` /
+  `gettailstarget(fighter)`, 2 each); one too many is an error and the other cards leave for the
+  turn; both full is a jackpot (`roll_jackpot > 0`) and the panel becomes the Jackpot card,
+  `Fighter.stolencard` ("Jackpot@coin": a silver coin, 1 damage, the coin turns gold, reusable).
+  `dropdiceonequipment` on the panel's own equipment did nothing; on `stolencard` it plays. The
+  card is made a few frames after `roll_jackpot` is set: read at once, its text was empty, so the
+  narrator waits for it (`AnnounceJackpot`, at most 1.5 s). The turn starts with no coins at all.
+- **The finale (Backstage, `Rules.monstermode`)**: quickstart `character=Backstage enemy=Frog`
+  starts one without unlocking it. The party is `elements.Monstermode.cardlist`; the switch card
+  (skillcard `switchfighter`, once per turn: `switchesthisturn` / `maxswitches`) is passed by the
+  game's cursor while the party has one fighter ("LAST FIGHTER") or the switch is spent, so the
+  board leaves it out then and the You row says it. Enter on it opens a chooser
+  (`Monstermode.mode` "selection", else "monster"): the cards become one per fighter
+  (`equipment[i].monstercard`: name, hp, maxhp). Its cursor scrolls and puts back a written one
+  within a second, so the game keeps the keys there and the mod reads the fighter from state
+  (`AnnounceChooser`); B does nothing (no way back once open). Choosing swaps health and cards:
+  the narrator says nothing until the name changes ("You now fight as Frog"); "You take 12 damage"
+  was heard before that. The finale's fights open with speech boxes (Enter goes on); the cards
+  row read during them comes from the narrator and leaves the switch card out the same way.
+- **An empty row** says a line of its own ("No dice left", "No coins left", "No cards left", "The
+  enemy has no cards."): a shared "{0}: none" could not agree with the row's noun ("Vos pièces :
+  aucun").
+- **The Jester's discard** is offered only while the game has the button: `DeckPublic.snapbutton`,
+  not `DeckPublic.deckbuilderstyle` (the Reunion Jester has no discard), and
+  `elements.Deck.matchingcards()` (callable).
 - Tested per character with `tools/boardtest.sh` (rows, both orders, Escape, a drop): Warrior,
   Thief, Robot (Calculate, jackpot, countdown), Inventor (gadget, Spanner), Witch (book, slots,
-  throw), Jester (hand, discard); Reunion Warrior (loaded card, skill), Thief (loaned card, steal)
-  and Witch (panel); in French, German, Japanese and Russian. Not walked: Halloween, the finale's
-  switch card, Reunion Jester, Robot and Inventor.
+  throw), Jester (hand, discard); all six Reunion contestants (Warrior loaded card and skill, Thief
+  loaned card and steal, Witch panel, Jester deckbuilder hand and Draw 3, Robot coins, flips,
+  error, jackpot and "needs match", Inventor rust and gadget); the Halloween Warrior, Inventor and
+  Witch; the finale's chooser both ways; in French, German, Japanese and Russian (the finale and
+  the Reunion Robot's coins also in French).
 Card name and
 text are read off the stage from inside the card's rectangle (localized, live values);
 dice slots are pictures and come from `Equipment.slots` (`elements.DiceSlotType`).
@@ -561,8 +596,9 @@ Limit break: RB opens `displayobjects.LimitBreakPrompt.showing`, A activates, B 
 Flee: Back opens `Combat.flee_showprompt`. The pause overlay is
 `states.Settings.screens.length > 0`.
 
-Static *functions* of some classes (`elements.Spellbook`, `elements.Deck`) are not
-callable through reflection ("not a function") although their static *variables* are;
+Static *functions* of some classes (`elements.Spellbook`, some of `elements.Deck`) are not
+callable through reflection ("not a function") although their static *variables* are
+(`elements.Deck.matchingcards()` is callable: seen 2026-12-13);
 `states.Settings.isopen()`, `MyLocale.translate*`, `Gamedata.getequipmenttemplate`,
 `ProgressTracking.numepisodeswon` are callable.
 

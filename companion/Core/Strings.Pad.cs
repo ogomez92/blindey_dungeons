@@ -90,6 +90,7 @@ public static partial class Strings
         ["action.jester"] = "Discard: Y discards matching cards and draws new ones",
         ["action.witch_throw"] = "Throw dice: Y throws a dice for 1 damage",
         ["battle.groups_hint"] = "Up and down move between rows: the enemy, its cards, your cards, your dice, you, and actions. Left and right move along a row. A on a dice and then on a card plays it, or the card first and then the dice. B puts back what you picked.",
+        ["finale.choose"] = "Choose a fighter: A selects",
         ["hold.no_card"] = "No card can take it. B puts it back.",
     };
 
@@ -175,6 +176,7 @@ public static partial class Strings
         ["action.jester"] = "Descartar: Y descarta las cartas iguales y roba otras",
         ["action.witch_throw"] = "Lanzar dado: Y lanza un dado y hace 1 de daño",
         ["battle.groups_hint"] = "Arriba y abajo cambian de fila: el enemigo, sus cartas, tus cartas, tus dados, tú y las acciones. Izquierda y derecha se mueven por la fila. A en un dado y luego en una carta lo juega, o primero la carta y luego el dado. B devuelve lo que hayas cogido.",
+        ["finale.choose"] = "Elige un luchador: A lo selecciona",
         ["hold.no_card"] = "Ninguna carta lo acepta. B lo devuelve.",
     };
 }

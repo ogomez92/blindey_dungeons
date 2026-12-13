@@ -96,7 +96,7 @@ public sealed partial class CombatHandler
         Row.Enemy => "row.enemy",
         Row.EnemyCards => "group.enemy_cards",
         Row.Cards => "row.cards",
-        Row.Dice => "row.dice",
+        Row.Dice => Coins.On ? "row.coins" : "row.dice",
         Row.You => "row.you",
         _ => "group.actions",
     });
@@ -109,12 +109,13 @@ public sealed partial class CombatHandler
         var generation = _boardGeneration;
         var (cards, at) = ListCards(ctx);
         var burnCost = BurnCost(ctx);
-        var offsets = ctx.Bridge.Batch("{Game}.dicexoffset", "{Game}.diceyoffset");
+        var offsets = ctx.Bridge.Batch("{Game}.dicexoffset", "{Game}.diceyoffset", "{Game}.player.roll_jackpot");
+        var jackpot = offsets[2].AsInt() > 0;
         var boardCards = new List<BoardCard>();
         foreach (var c in cards)
         {
             var expr = "{Game}.player.equipment[" + c.Index + "]";
-            var target = TargetExpr(c);
+            var target = TargetExpr(c, jackpot);
             var parts = CardParts(ctx, expr);
             var item = new GroupItem(string.Join(", ", parts), parts.Concat(CardText.Keywords(ctx, target)).ToList());
             var open = OpenSlots(ctx, target);
@@ -267,10 +268,30 @@ public sealed partial class CombatHandler
         }
     }
 
+    /// <summary>
+    /// The finale (Backstage, Rules.monstermode): the switch card (skillcard "switchfighter") opens
+    /// a chooser in place of the cards, one card per party member (elements.Monstermode.cardlist)
+    /// with a Select button and its health, while Monstermode.mode is "selection" (else "monster").
+    /// The game keeps the keys there (BoardOpen).
+    /// With one member ("LAST FIGHTER") or the turn's switch spent (switchesthisturn against
+    /// maxswitches, 1) the game's cursor will not go to the switch card.
+    /// </summary>
+    private static bool ChoosingFighter(ScreenContext ctx)
+        => ctx.Bridge.Batch("{Rules}.monstermode", "{elements.Monstermode}.mode") is var v && v[0].AsBool() && v[1].AsString() == "selection";
+
+    private static bool CanSwitchFighter(ScreenContext ctx)
+    {
+        var v = ctx.Bridge.Batch("{elements.Monstermode}.cardlist.length", "{elements.Monstermode}.switchesthisturn", "{elements.Monstermode}.maxswitches");
+        return v[0].AsInt() > 1 && v[1].AsInt() < v[2].AsInt(1);
+    }
+
     /// <summary>Whether the arrows browse the board now (on anyone's turn); false while the game needs them.</summary>
     private bool BoardOpen(ScreenContext ctx)
     {
         if (_paused || _limitPrompt || _fleePrompt || _previewing || _spellSlot != -2 || _narrator.Ended) return false;
+        // The finale's fighter chooser scrolls its own cursor (a written one is put back within a
+        // second): its arrows and A are the game's, and the focused fighter is read as focus.
+        if (ChoosingFighter(ctx)) return false;
         var v = ctx.Bridge.Batch(Combat + ".gamepad_dicemode", Combat + ".gamepad_buttonmode", Selected + ".skillcard",
                                  "{ButtonGamepadNavigation}.activebutton.label", Combat + ".turn");
         if (v[0].AsBool() || v[1].AsBool()) return false;
@@ -322,7 +343,15 @@ public sealed partial class CombatHandler
 
     private void SayNone(ScreenContext ctx)
     {
-        var none = Strings.T("group.none", RowTitle(_row));
+        // A line of its own for each row that can be empty: "{0}: none" cannot agree with the row's
+        // noun ("Vos pièces : aucun", "Tus cartas: ninguno").
+        var none = _row switch
+        {
+            Row.Dice => Strings.T(Coins.On ? "coins.none" : "dice.none"),
+            Row.Cards => Strings.T("cards.none"),
+            Row.EnemyCards => Strings.T("cards.enemy_none"),
+            _ => Strings.T("group.none", RowTitle(_row)),
+        };
         ctx.Say(none, interrupt: true);
         ctx.FocusItem(new[] { none });
     }
@@ -344,8 +373,10 @@ public sealed partial class CombatHandler
     {
         Row.Enemy => FighterItems(ctx, player: false),
         Row.EnemyCards => EnemyCardItems(ctx),
-        // Not your move: your cards are off screen, the narrator's last reading of them is what there is.
-        Row.Cards => _narrator.PlayerCards.Select(c => new GroupItem(c.Text, new List<string> { c.Text, c.Detail })).ToList(),
+        // Not your move: your cards are off screen, the narrator's last reading of them is what there is
+        // (the finale's switch card left out while it cannot be used, as on your turn: ListCards).
+        Row.Cards => _narrator.PlayerCards.Where(c => c.Skill != "switchfighter" || CanSwitchFighter(ctx))
+                                          .Select(c => new GroupItem(c.Text, new List<string> { c.Text, c.Detail })).ToList(),
         Row.Dice => ListDice(ctx).Select(d => new GroupItem(DescribeDie(d, BurnCost(ctx)), new List<string> { DescribeDie(d, BurnCost(ctx)) })).ToList(),
         Row.You => FighterItems(ctx, player: true),
         _ => ActionItems(ctx),
@@ -368,6 +399,15 @@ public sealed partial class CombatHandler
                     var english = ctx.Bridge.Eval("{elements.Innate}.description(" + GameValue.Quote(innate) + ")");
                     if (english.Exists && english.AsString().Length > 0) lines.Add(name + " " + ctx.Translate(english.AsString()));
                 }
+            }
+            // The finale's party, drawn on the switch card ("LAST FIGHTER") and at the turn's start
+            // ("2 FIGHTERS REMAINING"); the card itself is out of the list while it cannot be used.
+            if (player && ctx.Bridge.Eval("{Rules}.monstermode").AsBool())
+            {
+                var f = ctx.Bridge.Batch("{elements.Monstermode}.cardlist.length", "{elements.Monstermode}.switchesthisturn", "{elements.Monstermode}.maxswitches");
+                var party = f[0].AsInt() <= 1 ? Strings.T("finale.last") : Strings.T("finale.fighters", f[0].AsInt());
+                if (f[0].AsInt() > 1 && f[1].AsInt() >= f[2].AsInt(1)) party = TextCleanup.Join(party, Strings.T("finale.switched"));
+                lines[0] = TextCleanup.Join(lines[0], party);
             }
             items.Add(new GroupItem(lines[0], lines));
         }
@@ -427,7 +467,9 @@ public sealed partial class CombatHandler
         }
         var skill = DescribeSkillPanel(ctx);
         if (skill.Length > 0) items.Add(new ActionItem(new GroupItem(skill, new List<string> { skill }), PadButton.Y));
-        if (_narrator.PlayerHasDeck) items.Add(new ActionItem(new GroupItem(Strings.T("action.jester"), new List<string> { Strings.T("action.jester") }), PadButton.Y));
+        // The Jester's discard exists only while her hand has a match and the game has the button.
+        if (_narrator.PlayerHasDeck && CanDiscard(ctx))
+            items.Add(new ActionItem(new GroupItem(Strings.T("action.jester"), new List<string> { Strings.T("action.jester") }), PadButton.Y));
         var witch = (ctx.Bridge.Pluck("{Game}.player.equipment", "skillcard") ?? new()).Any(r => r[0].AsString() == "witch");
         if (witch && CanThrowDice(ctx)) items.Add(new ActionItem(new GroupItem(Strings.T("action.witch_throw"), new List<string> { Strings.T("action.witch_throw") }), PadButton.Y));
         items.Add(new ActionItem(new GroupItem(Strings.T("action.end_turn"), new List<string> { Strings.T("action.end_turn") }), PadButton.X));
@@ -461,7 +503,7 @@ public sealed partial class CombatHandler
     /// <summary>"5", "4, locked", "hidden dice": a blind dice's number is hidden from a sighted player too.</summary>
     private static string DescribeDie(DieItem d, int burnCost)
     {
-        var parts = new List<string> { d.Blind ? Strings.T("dice.hidden") : d.Value.ToString(CultureInfo.InvariantCulture) };
+        var parts = new List<string> { d.Blind ? Strings.T("dice.hidden") : Coins.Value(d.Value) };
         if (d.Locked) parts.Add(Strings.T("dice.locked"));
         if (d.Priority) parts.Add(Strings.T("dice.priority"));
         if (d.Frozen) parts.Add(Strings.T("dice.frozen"));
@@ -511,12 +553,15 @@ public sealed partial class CombatHandler
     // ------------------------------------------------------------------ cards
 
     /// <summary>
-    /// The card a dice is really dropped on: the Thief's panels, and the Witch's Reunion panel
+    /// The card a dice is really dropped on: the Thief's panels, the Witch's Reunion panel
     /// (whose "NEEDS 2: Do 10 damage" is Fighter.stolencard, Mastermind, drawn by
-    /// Reunion.witchcard_showstunlock), stand for Fighter.stolencard.
+    /// Reunion.witchcard_showstunlock) and the Reunion Robot's flip panel once it shows the
+    /// Jackpot card (Fighter.roll_jackpot > 0; the card, Jackpot@coin, is Fighter.stolencard, and a
+    /// mouse drag put a coin on it) stand for Fighter.stolencard.
     /// </summary>
-    private static string TargetExpr(ListCard card)
-        => ShowsStolenCard(card.Skill) || card.Skill == "witchreunion" ? "{Game}.player.stolencard" : "{Game}.player.equipment[" + card.Index + "]";
+    private static string TargetExpr(ListCard card, bool jackpot)
+        => ShowsStolenCard(card.Skill) || card.Skill == "witchreunion" || (card.Skill == "robot_flip" && jackpot)
+            ? "{Game}.player.stolencard" : "{Game}.player.equipment[" + card.Index + "]";
 
     /// <summary>
     /// One step of the card cursor. The cursor is the game's (gamepad_selectedequipment), written
@@ -603,7 +648,7 @@ public sealed partial class CombatHandler
         {
             writes.AddRange(LowerRequests(ctx));
             if (writes.Count > 0) Post(ctx, writes.ToArray());
-            var unfit = card.Open == 0 ? Strings.T("hold.takes_none", card.Name)
+            var unfit = card.Open == 0 ? Strings.T(Coins.On ? "hold.takes_none_coin" : "hold.takes_none", card.Name)
                       : TextCleanup.Join(Strings.T("dice.unfit", die.Text, card.Name), WhatItTakes(ctx, card, die));
             return (unfit, new List<string> { unfit });
         }
@@ -675,7 +720,10 @@ public sealed partial class CombatHandler
             if (IsDeadSlot(slot)) continue;
             if (slot == "COUNTDOWN") { if (v[2].AsInt() > 0) return true; continue; }
             if (i < filled.Count && filled[i]) continue;
-            if (slot is "COMBINATION" or "DOUBLES" or "WITCH") return true;
+            // A combination says itself which values it still takes (Combination.acceptsdicevalue:
+            // the place the value would fill, -1 for none; "_t" took 1, 3, 5 and refused 2, 4, 6).
+            if (slot == "COMBINATION") return ctx.Bridge.Eval("{elements.Combination}.acceptsdicevalue(" + value + ", " + target + ")").AsInt(-1) >= 0;
+            if (slot is "DOUBLES" or "WITCH") return true;
             checks.Add(Combat + ".dicematchesslot(" + value + ", " + target + ".slots[" + i + "])");
         }
         if (checks.Count == 0) return false;
@@ -700,6 +748,8 @@ public sealed partial class CombatHandler
         {
             if (IsDeadSlot(slots[i])) continue;
             if (slots[i] == "COUNTDOWN") { if (v[4].AsInt() > 0) open++; continue; }
+            // One COMBINATION slot takes several dice: its string says how many places are left.
+            if (slots[i] == "COMBINATION") { open += Coins.CombinationLeft(ctx.Bridge.Eval("{elements.Combination}.getstring(" + target + ")").AsString()); continue; }
             if (i >= filled.Count || !filled[i]) open++;
         }
         return open;
@@ -786,7 +836,7 @@ public sealed partial class CombatHandler
         // A panel with a button of its own (the Robot's Calculate, the Inventor's gadget), a card
         // loaded and waiting to fire, the finale's switch: A is the game's.
         if (ctx.State.Focus != null && card.Card.Skill.Length > 0 || card.Open == 0) return false;
-        if (board.Dice.Count == 0) { ctx.Say(TextCleanup.JoinSentences(card.Name, Strings.T("dice.none")), interrupt: true); return true; }
+        if (board.Dice.Count == 0) { ctx.Say(TextCleanup.JoinSentences(card.Name, Strings.T(Coins.On ? "coins.none" : "dice.none")), interrupt: true); return true; }
         _hold = new Hold(IsDie: false, Die: -1, Card: card.Card.Index, Origin: Row.Cards);
         _row = Row.Dice;
         _boardGeneration++;
@@ -798,7 +848,7 @@ public sealed partial class CombatHandler
             if (first >= 0) start = first;
         }
         _rowAt[(int)Row.Dice] = start;
-        SpeakDie(ctx, board, Strings.T("hold.card", card.Name), new[] { Sound("gamepad_equipment_select") });
+        SpeakDie(ctx, board, Strings.T(Coins.On ? "hold.card_coin" : "hold.card", card.Name), new[] { Sound("gamepad_equipment_select") });
         return true;
     }
 
@@ -827,7 +877,7 @@ public sealed partial class CombatHandler
             if (first < 0)
             {
                 Post(ctx, writes.ToArray());
-                ctx.Say(TextCleanup.JoinSentences(Strings.T("hold.die", die.Text), Strings.T("hold.no_card")), interrupt: true);
+                ctx.Say(TextCleanup.JoinSentences(Strings.T(Coins.On ? "hold.coin" : "hold.die", die.Text), Strings.T("hold.no_card")), interrupt: true);
                 return;
             }
             at = first;
@@ -837,7 +887,7 @@ public sealed partial class CombatHandler
                                  board.Cards[at].Card.Name, DateTime.UtcNow);
             board = board with { CardAt = at };
         }
-        SpeakCard(ctx, board, Strings.T("hold.die", die.Text), writes);
+        SpeakCard(ctx, board, Strings.T(Coins.On ? "hold.coin" : "hold.die", die.Text), writes);
     }
 
     private void CancelHold(ScreenContext ctx)
@@ -876,7 +926,7 @@ public sealed partial class CombatHandler
     private void Place(ScreenContext ctx, Board board, BoardDie die, int cardAt)
     {
         var card = board.Cards[cardAt];
-        if (card.Open == 0) { ctx.Say(Strings.T("hold.takes_none", card.Name), interrupt: true); return; }
+        if (card.Open == 0) { ctx.Say(Strings.T(Coins.On ? "hold.takes_none_coin" : "hold.takes_none", card.Name), interrupt: true); return; }
         if (!die.Fits[cardAt])
         {
             ctx.Say(TextCleanup.Join(Strings.T("dice.unfit", die.Text, card.Name), WhatItTakes(ctx, card, die)), interrupt: true);
@@ -936,6 +986,10 @@ public sealed partial class CombatHandler
         // has its slot open again once used: that is not waiting. Countdowns say so themselves.)
         var more = OpenSlots(ctx, target);
         var onIt = ctx.Bridge.Dump(target + ".assigneddice").Count(x => x.Value.Exists);
+        // A combination keeps its dice in the combination, not in assigneddice (its one entry stays
+        // null): a filled place is a "_" in its string ("_t" after a first coin).
+        if (ctx.Bridge.Dump(target + ".slots").Any(x => x.Value.TypeName == "COMBINATION"))
+            onIt += ctx.Bridge.Eval("{elements.Combination}.getstring(" + target + ")").AsString().Count(c => c == '_');
         // A countdown card brought down but not to zero says what is left (at zero the narrator says it is ready).
         if (card.CountdownLeft > 0)
         {
@@ -945,7 +999,7 @@ public sealed partial class CombatHandler
         }
         if (more > 0 && onIt > 0 && !card.Witch && ctx.Bridge.Eval(target + ".shockedsetting").AsInt() == 0)
         {
-            var waiting = Strings.T("hold.more", card.Name, more);
+            var waiting = Strings.T(Coins.On ? "hold.more_coin" : "hold.more", card.Name, more);
             ctx.Bridge.WarmFrom("poll:" + ctx.State.Scene);
             var fresh = _board = ReadBoard(ctx);
             if (cardFirst && fresh.Dice.Count > 0 && fresh.Cards.FindIndex(c => c.Card.Index == card.Card.Index) is >= 0 and var again)

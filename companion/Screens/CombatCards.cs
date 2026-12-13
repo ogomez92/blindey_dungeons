@@ -39,6 +39,10 @@ public sealed partial class CombatHandler
         // Known to refuse (so the count is right from the first key); anything else is learned.
         // Either way a card the game itself put the cursor on is in the list.
         cards.RemoveAll(c => (_refused.Contains(c.Index) || c.Skill == "warriorreunion") && !Selected_(c));
+        // The finale's switch card while nobody else is in the party or the turn's switch is spent:
+        // the game's cursor passes it by (ChoosingFighter).
+        if (cards.Any(c => c.Skill == "switchfighter") && !CanSwitchFighter(ctx))
+            cards.RemoveAll(c => c.Skill == "switchfighter" && !Selected_(c));
         return (cards, cards.FindIndex(Selected_));
     }
 
@@ -60,6 +64,8 @@ public sealed partial class CombatHandler
     private static List<string> CardParts(ScreenContext ctx, string Selected)
     {
         if (ctx.Bridge.Eval(Selected + ".skillcard").AsString() == "witch") return new List<string> { DescribeSpellbook(ctx) };
+        if (ctx.Bridge.Eval(Selected + ".skillcard").AsString() == "robot_flip") return FlipPanelParts(ctx);
+        if (ChoosingFighter(ctx) && PartyMember(ctx, Selected) is { Length: > 0 } member) return new List<string> { member };
 
         // The Thief's third card is a placeholder (skillcard "stolencard"); what it shows and
         // plays is Fighter.stolencard, this turn's copy of one of the enemy's cards.
@@ -201,7 +207,93 @@ public sealed partial class CombatHandler
         return text.Length == 0 ? "" : Strings.T("skill.panel", text);
     }
 
+    /// <summary>
+    /// A fighter in the finale's chooser: "Frog, 6 of 12 health". The card's face slides while the
+    /// chooser scrolls (read off the stage it once lost its name), so it comes from the card's
+    /// elements.Monstermodecard (name, hp, maxhp; its "skill" read Magic Dice for both the Jester
+    /// and the Frog, so it is not said).
+    /// </summary>
+    public static string PartyMember(ScreenContext ctx, string card)
+    {
+        var v = ctx.Bridge.Batch(card + ".monstercard.name", card + ".monstercard.hp", card + ".monstercard.maxhp");
+        if (!v[0].Exists) return "";
+        return TextCleanup.Join(ctx.Translate(v[0].AsString()), Strings.T("battle.health", v[1].AsInt(), v[2].AsInt()));
+    }
+
+    /// <summary>The fighter under the chooser's cursor with its place among the party ("2 of 3").</summary>
+    private static string ChooserText(ScreenContext ctx)
+    {
+        var party = (ctx.Bridge.Pluck("{Game}.player.equipment", "name", "tx") ?? new()).Where(r => r[0].Exists)
+                    .OrderBy(r => r[1].AsDouble()).Select(r => r[0].AsString()).ToList();
+        var at = party.IndexOf(ctx.Bridge.Eval(Selected + ".name").AsString());
+        var position = ListPosition(party.Count, at);
+        var member = PartyMember(ctx, Selected);
+        return position.Length > 0 && member.Length > 0 ? member + ", " + position : member;
+    }
+
+    /// <summary>
+    /// The finale's chooser owns the arrows (BoardOpen): the fighter under its cursor is said when
+    /// the cursor reaches it, from game state (its cards slide while it scrolls, and its Select
+    /// button is registered for some fighters and not others). The narrator says it opened.
+    /// </summary>
+    private bool AnnounceChooser(ScreenContext ctx)
+    {
+        if (!ChoosingFighter(ctx)) { _chooserAt = ""; return false; }
+        var at = ctx.Bridge.Eval(Selected + ".name").AsString();
+        if (at != _chooserAt)
+        {
+            if (_chooserAt.Length > 0) ctx.Say(ChooserText(ctx), interrupt: true);
+            _chooserAt = at;
+        }
+        _focusKey = "";
+        return true;
+    }
+
+    private string _chooserAt = "";
+
+    // ------------------------------------------------------------------ the Reunion Robot
+
+    /// <summary>
+    /// The Reunion Robot's panel (skillcard "robot_flip", drawn by displayobjects.RobotFlipPanel):
+    /// A flips a coin into the heads row or the tails row (Fighter.coins_heads / coins_tails against
+    /// Reunion.getheadstarget / gettailstarget, 2 each in the first fight; "Target 4" on the panel is
+    /// their sum). One more than a row holds is an error: the other cards leave for the turn. Both
+    /// rows full is a jackpot (Fighter.roll_jackpot > 0): the panel turns into the Jackpot card,
+    /// Fighter.stolencard ("NEEDS SILVER: Do 1, convert to gold", reusable), until the turn ends.
+    /// The panel draws its rows as pictures, so the numbers come from the fighter.
+    /// </summary>
+    private static List<string> FlipPanelParts(ScreenContext ctx)
+    {
+        var v = ctx.Bridge.Batch("{Game}.player.roll_jackpot", "{Game}.player.roll_error", "{Game}.player.coins_heads", "{Game}.player.coins_tails",
+                                 "{Reunion}.getheadstarget({Game}.player)", "{Reunion}.gettailstarget({Game}.player)");
+        if (v[0].AsInt() > 0)
+        {
+            const string jackpot = "{Game}.player.stolencard";
+            var parts = new List<string> { CardText.Name(ctx, jackpot) };
+            var description = CardText.Description(ctx, jackpot);
+            if (description.Length > 0) parts.Add(description);
+            var slots = CardText.Slots(ctx, jackpot);
+            if (slots.Length > 0) parts.Add(slots);
+            return parts;
+        }
+        if (v[1].AsBool()) return new List<string> { Strings.T("robot.flip_error") };
+        return new List<string> { Strings.T("robot.flip_panel", v[2].AsInt(), v[4].AsInt(), v[3].AsInt(), v[5].AsInt()) };
+    }
+
     // ------------------------------------------------------------------ the Jester
+
+    /// <summary>
+    /// Whether Y discards now: the hand holds a match (elements.Deck.matchingcards: two or three
+    /// ready cards of one name, or unavailable cards, which match each other) and the game has the
+    /// button. Some episodes turn it off (Deck.snapbutton = false in episodes.csv), and the Reunion
+    /// Jester (DeckPublic.deckbuilderstyle) has none: no button with a pair in hand, and Y did
+    /// nothing (2026-12-13).
+    /// </summary>
+    private static bool CanDiscard(ScreenContext ctx)
+    {
+        var v = ctx.Bridge.Batch("{elements.DeckPublic}.snapbutton", "{elements.DeckPublic}.deckbuilderstyle", "{elements.Deck}.matchingcards()");
+        return v[0].AsBool() && !v[1].AsBool() && v[2].AsBool();
+    }
 
     /// <summary>
     /// The deck panel: "Next" lists the cards about to be drawn (the end of
@@ -212,7 +304,7 @@ public sealed partial class CombatHandler
     {
         var pile = (ctx.Bridge.Pluck("{elements.Deck}.drawpile", "equipment.name") ?? new()).Where(r => r[0].Exists).Select(r => r[0].AsString()).ToList();
         var next = pile.AsEnumerable().Reverse().Take(3).Select(ctx.Translate).ToList();
-        var pair = hand.GroupBy(n => n).FirstOrDefault(g => g.Count() > 1)?.Key;
+        var pair = CanDiscard(ctx) ? hand.GroupBy(n => n).FirstOrDefault(g => g.Count() > 1)?.Key : null;
         return TextCleanup.JoinSentences(
             next.Count > 0 ? Strings.T("jester.next", string.Join(", ", next), pile.Count) : Strings.T("jester.empty"),
             pair != null ? Strings.T("jester.pair", ctx.Translate(pair)) : null);

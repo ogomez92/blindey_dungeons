@@ -70,7 +70,8 @@ public sealed partial class CombatHandler
                                  Hover + ".priority", Hover + ".alternateburn", "{Rules}.burningdicecost");
         if (!v[0].Exists) return "";
         // A blind dice hides its face from the player; saying the number would be cheating.
-        var parts = new List<string> { v[5].AsBool() ? Strings.T("dice.hidden") : Strings.T("dice.one", v[0].AsInt() + v[1].AsInt()) };
+        var parts = new List<string> { v[5].AsBool() ? Strings.T("dice.hidden")
+                                     : Coins.On ? Coins.Face(v[0].AsInt() + v[1].AsInt()) : Strings.T("dice.one", v[0].AsInt() + v[1].AsInt()) };
         if (v[2].AsBool()) parts.Add(Strings.T("dice.locked"));
         if (v[6].AsBool()) parts.Add(Strings.T("dice.priority"));
         if (v[3].AsBool()) parts.Add(Strings.T("dice.frozen"));

@@ -34,6 +34,8 @@ public sealed class BattleNarrator
         public string BaseName { get; init; } = Name;
         public bool Weakened { get; init; }
         public bool Shocked { get; init; }
+        /// <summary>Equipment.skillcard: a panel's kind ("switchfighter", "inventor"...), empty for a plain card.</summary>
+        public string Skill { get; init; } = "";
         /// <summary>What covers it (Equipment.shockedtype / shockedsetting): shock, silence (two dice), "Shocked?" (SKILL), "Poison?" (COUNTDOWN).</summary>
         public string ShockKind { get; init; } = "";
         /// <summary>Equipment.totalusesremaining under the Inventor's rust: -1 once the card has rusted away.</summary>
@@ -46,6 +48,8 @@ public sealed class BattleNarrator
         public bool AltBurning { get; init; }
         /// <summary>Parallel Universe's "Locked?": must be used before any other dice (Dice.priority).</summary>
         public bool Priority { get; init; }
+        /// <summary>One of the Reunion Robot's coins (Coins): said as "silver heads", not as a number.</summary>
+        public bool Coin { get; init; }
         /// <summary>What a burning dice costs to use, drawn under it ("Cost 2 health", Rules.burningdicecost).</summary>
         public int BurnCost { get; init; }
         /// <summary>Still in the player's hand: not on a card and not used up (Dice.available, locked ones included).</summary>
@@ -65,6 +69,11 @@ public sealed class BattleNarrator
         public bool DeckStyle;            // the Jester: Fighter.layout == DECK, equipment is a hand of cards
         public int CpuTotal, CpuTarget;   // the Robot: Fighter.roll_total against roll_target
         public bool CpuError;
+        /// <summary>The Reunion Robot's coins (Coins): flips per row against the row's target, and the jackpot.</summary>
+        public bool Coins, CoinJackpot;
+        /// <summary>The finale's fighter chooser is open (Monstermode.mode "selection"): the cards are the party.</summary>
+        public bool Choosing;
+        public int Heads, Tails, HeadsTarget, TailsTarget;
         public List<StatusInfo> Statuses = new();
         public List<CardInfo> Cards = new();
         public List<DiceInfo> Dice = new();
@@ -122,10 +131,23 @@ public sealed class BattleNarrator
         AnnounceEnemyCardUse(ctx, _enemy!, enemy);   // before its effects, so cause precedes result
         Diff(ctx, _player!, player, isPlayer: true);
         Diff(ctx, _enemy!, enemy, isPlayer: false);
+        AnnounceJackpot(ctx);
         AnnounceTurn(ctx, head[0].AsString(), head[1].AsString(), player, enemy);
         AnnounceEnd(ctx, player, enemy);
 
         _player = player; _enemy = enemy;
+    }
+
+    private DateTime? _jackpotSince;
+
+    /// <summary>The Reunion Robot's jackpot, once its card is there to describe (at most 1.5 s later).</summary>
+    private void AnnounceJackpot(ScreenContext ctx)
+    {
+        if (_jackpotSince is not { } since) return;
+        var card = JackpotCard(ctx);
+        if (card.Length == 0 && DateTime.UtcNow - since < TimeSpan.FromSeconds(1.5)) return;
+        _jackpotSince = null;
+        ctx.SayEvent(card.Length > 0 ? Strings.T("robot.coin_jackpot", card) : Strings.T("robot.coin_jackpot", "").TrimEnd(' ', ':'));
     }
 
     // ------------------------------------------------------------------ reading
@@ -134,7 +156,9 @@ public sealed class BattleNarrator
     {
         var v = ctx.Bridge.Batch(f + ".name", f + ".hp", f + ".maxhp", f + ".level", f + ".gold", f + ".limitvalue", f + ".limitmax",
                                  f + ".roll_total", f + ".roll_target", f + ".roll_error", f + ".layout", f + ".hassuper",
-                                 f + ".dice", f + ".extradice", f + ".bonusdice", "{Rules}.burningdicecost", f + ".usecpuinsteadofdice");
+                                 f + ".dice", f + ".extradice", f + ".bonusdice", "{Rules}.burningdicecost", f + ".usecpuinsteadofdice",
+                                 "{Rules}.reunioncoinmode", f + ".coins_heads", f + ".coins_tails", f + ".roll_jackpot",
+                                 "{Rules}.monstermode", "{elements.Monstermode}.mode");
         if (!v[0].Exists) return null;
         var fighterName = ctx.Translate(v[0].AsString());
         var s = new FighterState
@@ -148,6 +172,15 @@ public sealed class BattleNarrator
             DiceCount = v[12].AsInt(), DiceBonus = v[13].AsInt() + v[14].AsInt(), UsesCpu = v[16].AsBool(),
         };
         var burnCost = v[15].AsInt(2);
+        s.Choosing = f == "{Game}.player" && v[21].AsBool() && v[22].AsString() == "selection";
+        // Only the player's dice are coins: the enemy still rolls dice in coin mode.
+        if (v[17].AsBool() && f == "{Game}.player")
+        {
+            var t = ctx.Bridge.Batch("{Reunion}.getheadstarget(" + f + ")", "{Reunion}.gettailstarget(" + f + ")");
+            s.Coins = true;
+            s.Heads = v[18].AsInt(); s.Tails = v[19].AsInt(); s.CoinJackpot = v[20].AsInt() > 0;
+            s.HeadsTarget = t[0].AsInt(); s.TailsTarget = t[1].AsInt();
+        }
 
         // _displayvalue is what the icon shows. It differs from value for Parallel Universe's
         // "Locked?", which keeps counting the dice still to be used first at value 0 (StatusApply.hx).
@@ -195,6 +228,7 @@ public sealed class BattleNarrator
                 BaseName = r[7].AsString().Length > 0 ? name : CardText.DecorateName(ctx, r[0].AsString(), r[6].AsString().Replace("-", "")),
                 Weakened = r[6].AsString().Contains('-'),
                 Shocked = r[10].AsInt() > 0,
+                Skill = r[7].AsString(),
                 ShockKind = r[10].AsInt() <= 0 ? "" : r[12].AsString() switch
                 {
                     "COUNTDOWN" => "battle.card_poisoned",
@@ -210,7 +244,7 @@ public sealed class BattleNarrator
             if (r[0].Exists)
                 s.Dice.Add(new DiceInfo(r[0].AsInt() + r[1].AsInt(), r[2].AsBool(), r[3].AsBool(), r[4].AsBool(), r[5].AsBool(),
                                         r[6].Exists ? ctx.Translate(r[6].AsString()) : "", r[7].AsBool())
-                           { AltBurning = r[8].AsBool(), Priority = r[9].AsBool(), BurnCost = burnCost });
+                           { AltBurning = r[8].AsBool(), Priority = r[9].AsBool(), BurnCost = burnCost, Coin = s.Coins });
         return s;
     }
 
@@ -272,7 +306,7 @@ public sealed class BattleNarrator
             _diceAnnounced = true;
             _freeDice = _pendingFreeDice = FreeDice(player);
             if (ctx.Config.AnnounceDice)
-                ctx.SayEvent(Strings.T("dice.list", string.Join(", ", _freeDice)));
+                ctx.SayEvent(DiceList(player, _freeDice));
         }
         else if (_phaseOwner == "player" && _diceAnnounced) AnnounceNewDice(ctx, player);
         else if (_phaseOwner == "enemy") AnnounceEnemyDice(ctx, enemy);
@@ -314,8 +348,26 @@ public sealed class BattleNarrator
         var added = free.Where(d => !left.Remove(d)).ToList();
         _freeDice = free;
         if (added.Count > 0 && ctx.Config.AnnounceDice)
-            ctx.SayEvent(free.Count == 0 ? Strings.T("dice.none") : Strings.T("dice.list", string.Join(", ", free)));
+            ctx.SayEvent(DiceList(player, free));
     }
+
+    /// <summary>"Your dice: 3, 5", or the Reunion Robot's "Your coins: silver heads".</summary>
+    private static string DiceList(FighterState f, List<string> free)
+        => free.Count == 0 ? Strings.T(f.Coins ? "coins.none" : "dice.none")
+         : Strings.T(f.Coins ? "coins.list" : "dice.list", string.Join(", ", free));
+
+    /// <summary>The Jackpot card that replaces the flip panel (Fighter.stolencard): its text and what it takes.</summary>
+    private static string JackpotCard(ScreenContext ctx)
+    {
+        const string card = "{Game}.player.stolencard";
+        if (!ctx.Bridge.Eval(card + ".name").AsString().Contains("Jackpot", StringComparison.Ordinal)) return "";
+        return TextCleanup.Join(CardText.Description(ctx, card), CardText.Slots(ctx, card));
+    }
+
+    /// <summary>The Robot's "CPU 8 of 9", or the Reunion Robot's "heads 1 of 2, tails 0 of 2".</summary>
+    private static string CpuLine(FighterState f)
+        => f.Coins ? Strings.T("robot.coins", f.Heads, f.HeadsTarget, f.Tails, f.TailsTarget)
+         : f.CpuTarget > 0 ? Strings.T("robot.cpu", f.CpuTotal, f.CpuTarget) : "";
 
     private void Diff(ScreenContext ctx, FighterState before, FighterState after, bool isPlayer)
     {
@@ -327,6 +379,13 @@ public sealed class BattleNarrator
             ctx.SayEvent(Strings.T("battle.switched", after.Name, after.Hp, after.MaxHp, string.Join(", ", after.Cards.Where(c => c.InHand).Select(c => c.Name))));
             return;
         }
+
+        // The finale's chooser replaces the cards with the party (one card per fighter). Choosing
+        // swaps the fighter's health and dice for the next one's (24 to 12 was heard as "You take
+        // 12 damage"): the switch is said once the name changes, above.
+        if (isPlayer && after.Choosing && !before.Choosing)
+            ctx.SayEvent(TextCleanup.JoinSentences(Strings.T("finale.choose"), CombatHandler.PartyMember(ctx, "{states.Combat}.gamepad_selectedequipment")));
+        if (isPlayer && (after.Choosing || before.Choosing)) return;
 
         // With the bar covered the floating damage number is still drawn, but not what is left.
         var delta = after.Hp - before.Hp;
@@ -348,6 +407,17 @@ public sealed class BattleNarrator
             ctx.SayEvent(after.CpuError ? Strings.T("robot.error", after.CpuTotal, after.CpuTarget)
                        : after.CpuTotal == after.CpuTarget ? Strings.T("robot.jackpot", after.CpuTotal)
                        : Strings.T("robot.cpu", after.CpuTotal, after.CpuTarget));
+
+        // The Reunion Robot flips coins one at a time into a heads row and a tails row: one more than
+        // a row holds is an error (no more coins this turn), both rows full is a jackpot.
+        if (isPlayer && after.Coins && (after.Heads != before.Heads || after.Tails != before.Tails) && after.Heads + after.Tails > 0)
+            ctx.SayEvent(after.Heads > after.HeadsTarget ? Strings.T("robot.coin_error_heads", after.Heads, after.HeadsTarget)
+                       : after.Tails > after.TailsTarget ? Strings.T("robot.coin_error_tails", after.Tails, after.TailsTarget)
+                       : Strings.T("robot.flip", Strings.T(after.Heads > before.Heads ? "coin.heads" : "coin.tails"),
+                                   after.Heads, after.HeadsTarget, after.Tails, after.TailsTarget));
+        // The game makes the Jackpot card (Fighter.stolencard) a few frames after roll_jackpot is
+        // set: read at once, its text was empty ("...is now the Jackpot card:", 2026-12-13).
+        if (isPlayer && after.CoinJackpot && !before.CoinJackpot) _jackpotSince = DateTime.UtcNow;
 
         // The limit bar fills as the player is hurt; when full the game makes the button shake.
         if (isPlayer && after.LimitMax > 0 && after.Limit >= after.LimitMax && before.Limit < before.LimitMax)
@@ -418,6 +488,9 @@ public sealed class BattleNarrator
             if (!card.Weakened && was.Weakened) ctx.SayEvent(Strings.T("battle.card_restored", who, card.BaseName));
         }
 
+        // The finale's chooser swaps the cards for the party and back: not cards won or lost.
+        if (isPlayer && (after.Choosing || before.Choosing)) return;
+
         var gained = after.Cards.Select(c => c.BaseName).Except(before.Cards.Select(c => c.BaseName)).ToList();
         var lost = before.Cards.Select(c => c.BaseName).Except(after.Cards.Select(c => c.BaseName)).ToList();
         // The Thief's stolen card is a different enemy card every turn, not a card won and lost.
@@ -464,7 +537,7 @@ public sealed class BattleNarrator
         if (d.Frozen) states.Add(Strings.T("dice.frozen"));
         if (d.Burning) states.Add(Strings.T("dice.burning_cost", d.BurnCost));
         if (d.AltBurning) states.Add(Strings.T("dice.altburn"));
-        var value = d.Blind ? Strings.T("dice.hidden") : d.Value.ToString();
+        var value = d.Blind ? Strings.T("dice.hidden") : d.Coin ? Coins.Face(d.Value) : d.Value.ToString();
         return states.Count == 0 ? value : value + " (" + string.Join(", ", states) + ")";
     }
 
@@ -489,7 +562,7 @@ public sealed class BattleNarrator
         var you = new List<string> { player.Name, Health(player) };
         if (!player.UsesCpu) you.Add(DiceCount(player));
         if (player.LimitMax > 0) you.Add(Strings.T("battle.limit", player.Limit, player.LimitMax));
-        if (player.CpuTarget > 0) you.Add(Strings.T("robot.cpu", player.CpuTotal, player.CpuTarget));
+        if (CpuLine(player) is { Length: > 0 } cpu) you.Add(cpu);
         you.AddRange(player.Statuses.Select(DescribeFully));
         you.Add(Strings.T("map.level", player.Level));
         you.Add(Strings.T("icon.gold", player.Gold));
@@ -517,8 +590,7 @@ public sealed class BattleNarrator
     public string DescribeDice()
     {
         if (_player == null) return Strings.T("status.battle_only");
-        var free = FreeDice(_player);
-        return free.Count == 0 ? Strings.T("dice.none") : Strings.T("dice.list", string.Join(", ", free));
+        return DiceList(_player, FreeDice(_player));
     }
 
     /// <summary>Ctrl+H.</summary>
@@ -538,7 +610,7 @@ public sealed class BattleNarrator
         if (f == null) return null;
         var lines = new List<string> { TextCleanup.Join(f.Name, Health(f), DiceCount(f)) };
         if (f.LimitMax > 0) lines[0] = TextCleanup.Join(lines[0], Strings.T("battle.limit", f.Limit, f.LimitMax));
-        if (f.CpuTarget > 0) lines[0] = TextCleanup.Join(lines[0], Strings.T("robot.cpu", f.CpuTotal, f.CpuTarget));
+        if (CpuLine(f) is { Length: > 0 } cpu) lines[0] = TextCleanup.Join(lines[0], cpu);
         if (player)
         {
             lines.Add(Strings.T("map.level", f.Level));
@@ -548,8 +620,8 @@ public sealed class BattleNarrator
     }
 
     /// <summary>Your cards as the narrator last read them, for the board while it is not your turn (they are off screen then).</summary>
-    public List<(string Text, string Detail)> PlayerCards
-        => _player == null ? new() : _player.Cards.Where(c => c.InHand).Select(c => (Describe(c), c.Detail)).ToList();
+    public List<(string Text, string Detail, string Skill)> PlayerCards
+        => _player == null ? new() : _player.Cards.Where(c => c.InHand).Select(c => (Describe(c), c.Detail, c.Skill)).ToList();
 
     public string DescribeBoth()
     {
@@ -558,7 +630,7 @@ public sealed class BattleNarrator
             f.Statuses.Count > 0 ? string.Join(", ", f.Statuses.Select(Describe)) : null);
         return One(Strings.T("battle.you"), _player)
              + (_player.LimitMax > 0 ? ", " + Strings.T("battle.limit", _player.Limit, _player.LimitMax) : "")
-             + (_player.CpuTarget > 0 ? ", " + Strings.T("robot.cpu", _player.CpuTotal, _player.CpuTarget) : "")
+             + (CpuLine(_player) is { Length: > 0 } cpu ? ", " + cpu : "")
              + ". " + One(_enemy.Name, _enemy) + ".";
     }
 }

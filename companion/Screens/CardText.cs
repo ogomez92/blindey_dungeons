@@ -31,7 +31,7 @@ public static class CardText
     /// </summary>
     private static readonly Dictionary<string, string> PanelNames = new()
     {
-        ["Robot Calculate"] = "panel.robot", ["Robot Request"] = "panel.robot", ["Robot Flip"] = "panel.robot",
+        ["Robot Calculate"] = "panel.robot", ["Robot Request"] = "panel.robot", ["Robot Flip"] = "panel.flip",
         ["Inventor Gadgets"] = "panel.gadget", ["Jester Deck"] = "panel.deck", ["Witch Deck"] = "panel.deck",
         ["Witch Spellbook"] = "panel.spellbook", ["Thief Stolen Card"] = "card.stolen",
         ["Thief Reunion"] = "panel.skill", ["Warrior Reunion"] = "panel.skill", ["Witch Reunion"] = "panel.skill",
@@ -92,8 +92,9 @@ public static class CardText
     public static string Slots(ScreenContext ctx, string card, bool withFilled = true)
     {
         var slots = ctx.Bridge.Dump(card + ".slots").Select(s => s.Value.TypeName).Where(n => n.Length > 0).ToList();
-        var v = ctx.Bridge.Batch(card + ".remainingcountdown", card + ".needstotal", card + ".needsdoubles");
+        var v = ctx.Bridge.Batch(card + ".remainingcountdown", card + ".needstotal", card + ".needsdoubles", card + ".name");
         if (slots.Count == 0 && v[1].AsInt() <= 0) return "";
+        var coin = Coins.IsCoinCard(v[3].AsString());
 
         var filled = ctx.Bridge.Dump(card + ".assigneddice").Select(d => d.Value.Exists).ToList();
         var words = new List<string>();
@@ -105,13 +106,17 @@ public static class CardText
             if (slots[i] == "DOUBLES") continue;
             if (slots[i].StartsWith("FREE") || slots[i].StartsWith("SPARE")) continue;   // not a requirement the player fills
             if (slots[i].StartsWith("LOCKED")) continue;   // the Robot's locked card: said by LockedText
-            var word = SlotWord(slots[i], v[0].AsInt());
+            var word = SlotWord(slots[i], v[0].AsInt(), coin);
             if (slots[i] == "COMBINATION")
             {
-                // The dice to collect are drawn as pictures; elements.Combination.getstring names them ("2", "135").
+                // The dice to collect are drawn as pictures; elements.Combination.getstring names them
+                // ("2", "135"; "_" for a place already filled; coins: "77" = two matching coins).
                 var wanted = ctx.Bridge.Eval("{elements.Combination}.getstring(" + card + ")").AsString();
-                var dice = wanted.All(char.IsDigit) ? string.Join(", ", wanted.ToCharArray()) : wanted.Replace("|", ", ");
-                word = Strings.T("slot.COMBINATION", dice.Length > 0 ? dice : "?");
+                var dice = Coins.CombinationWords(wanted, coin);
+                word = coin ? (dice.Length > 0 ? dice : Strings.T("slot.filled"))
+                            : Strings.T("slot.COMBINATION", dice.Length > 0 ? dice : "?");
+                words.Add(word);
+                continue;
             }
             if (withFilled && i < filled.Count && filled[i]) word += " (" + Strings.T("slot.filled") + ")";
             words.Add(word);
@@ -122,9 +127,10 @@ public static class CardText
     }
 
     /// <summary>Names follow elements.DiceSlotType, read from the published Equipment.hx.</summary>
-    public static string SlotWord(string slot, int countdownLeft = 0)
+    public static string SlotWord(string slot, int countdownLeft = 0, bool coin = false)
     {
         if (slot == "COUNTDOWN") return Strings.T("slot.COUNTDOWN", countdownLeft);
+        if (coin && Strings.Has("slot.coin." + slot)) return Strings.T("slot.coin." + slot);
         if (Strings.Has("slot." + slot)) return Strings.T("slot." + slot);
         if (slot.Length > 3 && int.TryParse(slot[^1..], out var n))
         {
@@ -145,18 +151,21 @@ public static class CardText
     /// </summary>
     public static string ShockText(ScreenContext ctx, string card)
     {
-        var v = ctx.Bridge.Batch(card + ".shockedsetting", card + ".shockedtype", card + ".shocked_needstotal", card + ".shocked_remainingcountdown");
+        var v = ctx.Bridge.Batch(card + ".shockedsetting", card + ".shockedtype", card + ".shocked_needstotal", card + ".shocked_remainingcountdown", card + ".name");
         var setting = v[0].AsInt();
         if (setting <= 0) return "";
         var type = v[1].AsString();
+        // In coin mode the panel says "Place a coin to release shock" / "Place two coins to break silence".
+        var coin = Coins.On && Coins.IsCoinCard(v[4].AsString());
         var placed = ctx.Bridge.Dump(card + ".shocked_assigneddice").Count(d => d.Value.Exists);
         var text = type switch
         {
             "SKILL" => Strings.T("shock.hp"),
             "COUNTDOWN" => Strings.T("shock.poison", v[3].AsInt()),
             "MUSTEQUAL" => Strings.T("shock.total", v[2].AsInt()),
-            _ when setting >= 2 => Strings.T("shock.silenced", type is "" or "NORMAL" ? Strings.T("shock.two_dice") : Strings.T("shock.two_dice_each", SlotWord(type))),
-            _ => Strings.T("shock.needs", type is "" or "NORMAL" ? Strings.T("shock.a_dice") : SlotWord(type)),
+            _ when setting >= 2 => Strings.T("shock.silenced", type is "" or "NORMAL" ? Strings.T(coin ? "shock.two_coins" : "shock.two_dice")
+                                                                 : Strings.T(coin ? "shock.two_coins_each" : "shock.two_dice_each", SlotWord(type, 0, coin))),
+            _ => Strings.T("shock.needs", type is "" or "NORMAL" ? Strings.T(coin ? "shock.a_coin" : "shock.a_dice") : SlotWord(type, 0, coin)),
         };
         return placed > 0 && type is not ("SKILL" or "COUNTDOWN") ? text + ", " + Strings.T("shock.placed", placed) : text;
     }

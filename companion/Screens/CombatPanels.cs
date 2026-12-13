@@ -52,6 +52,19 @@ public sealed partial class CombatHandler
         return v[0].Exists && new Rect(v[0].AsDouble(), v[1].AsDouble(), v[2].AsDouble(), v[3].AsDouble()).Contains(p);
     }
 
+    /// <summary>
+    /// The limit break panel's own lines (title, rule, ACTIVATE); the announcement covers them.
+    /// Over a card they were muted with it, but over an empty place (the Reunion Jester's played
+    /// card had gone) "cards" and "ACTIVATE" were read on their own.
+    /// </summary>
+    private bool InLimitPanel(ScreenContext ctx, Paragraph p)
+    {
+        if (!_limitPrompt && !ctx.Bridge.Eval(LimitPrompt).AsBool()) return false;
+        const string b = "{displayobjects.LimitBreakPrompt}.backing";
+        var v = ctx.Bridge.Batch(b + ".x", b + ".y", b + ".width", b + ".height");
+        return v[0].Exists && new Rect(v[0].AsDouble(), v[1].AsDouble(), v[2].AsDouble(), v[3].AsDouble()).Contains(p);
+    }
+
     /// <summary>The prompt also opens while the bar is still filling; then it only informs ("ready in 8 HP").</summary>
     private static string DescribeLimitPrompt(ScreenContext ctx)
     {

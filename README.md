@@ -159,7 +159,8 @@ You can play a dice from either side, as a sighted player does:
   not take it. **Enter** plays it there.
 - **Card first**: press **Enter** on a card, and you are taken to your dice. Each dice says
   what the card would do with it. **Enter** plays it.
-- **Escape** puts back what you picked. You start on the first card or dice that fits.
+- **Escape** puts back what you picked. You land on the card the game's cursor was on if it
+  takes your dice, otherwise on the first card or dice that fits.
 
 **E** ends your turn (or Enter on "End turn" in the actions row). Damage, healing, status
 effects, what the enemy plays and whose turn it is are spoken as they happen. A status effect is
@@ -216,8 +217,17 @@ mod did not get the key.
 - **Bonus Round episodes**: between floors you choose a rule change (up and down, Enter);
   **E** on the map reads the rule changes in force.
 - **The finale**: left and right choose who goes through the last door. Spaces with a
-  contestant are fights that free them; **R** on the map shows your group, and in battle
-  the last card switches fighter.
+  contestant are fights that free them; **R** on the map shows your group. In battle the
+  last card switches fighter, once a turn: Enter on it opens the list of your fighters with
+  their health, left and right go through it and Enter chooses (it cannot be closed without
+  choosing). The "you" row says how many fighters you have and whether you already switched
+  this turn; while you cannot switch, the card is left out of your cards.
+- **Reunion Robot**: the Robot plays with coins instead of dice. Each coin is silver or gold
+  and heads or tails ("gold heads"), and cards say which coins they take ("takes heads", "a
+  silver coin"). Enter on the flip panel flips a coin: you hear heads or tails and both rows
+  against their targets ("Heads 1 of 2, tails 2 of 2"). One too many is an error and your
+  other cards leave for the turn; both rows full is a jackpot, and the panel becomes the
+  Jackpot card, played like any other.
 - **Reunion episodes**: **R** in battle uses your skill panel (F5 says what it does; for the
   Thief it steals the enemy card shown on the panel, once per battle); the
   Warrior's cards fire on a second Enter once a dice is on them, and **E** on the map shows

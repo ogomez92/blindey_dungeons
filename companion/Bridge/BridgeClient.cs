@@ -111,7 +111,8 @@ public sealed class BridgeClient : IDisposable
         ".translate(", ".translatearray(", ".getequipmenttemplate(", ".getstring(", ".getitem(", ".keys(", ".get(",
         ".isopen(", ".numepisodeswon(", ".toString(",
         // The battle board's rule queries (states.Combat) and the enemy's innate text (elements.Innate).
-        ".dicematchesslot(", ".isdicevalidonequipment(", "Innate}.description(",
+        ".dicematchesslot(", ".isdicevalidonequipment(", "Innate}.description(", "Deck}.matchingcards(",
+        "Combination}.acceptsdicevalue(", "Reunion}.getheadstarget(", "Reunion}.gettailstarget(",
     };
 
     /// <summary>Diagnostics: the reads of the current scope that were not answered ahead of time.</summary>

@@ -110,6 +110,7 @@ public sealed partial class CombatHandler : ScreenHandler
 
     public override void OnPoll(ScreenContext ctx)
     {
+        Coins.On = ctx.Bridge.Eval("{Rules}.reunioncoinmode").AsBool();
         _cardRects = ReadCardRects(ctx);
         var paused = PauseMenuOpen(ctx);
         if (_paused && !paused) _pauseClosedAt = DateTime.UtcNow;
@@ -131,6 +132,7 @@ public sealed partial class CombatHandler : ScreenHandler
         AnnounceReunionSteal(ctx);
         if (AnnouncePrompts(ctx)) return;   // a prompt is up: the card cursor is frozen beneath it
         if (AnnounceSpellSlot(ctx)) return;
+        if (AnnounceChooser(ctx)) return;
 
         // Identity uses where a card or dice is going (tx/ty, homex/homey), not where it is:
         // they glide into place, and a position that changes every frame is not a new focus.
@@ -196,9 +198,13 @@ public sealed partial class CombatHandler : ScreenHandler
         var repeat = !fromKey && DateTime.UtcNow - _focusSaidAt < TimeSpan.FromSeconds(4)
                      && (string.Equals(text, _focusSaid, StringComparison.OrdinalIgnoreCase)
                          || _focusSaid.StartsWith(core.TrimEnd('.', ' '), StringComparison.OrdinalIgnoreCase));
+        // One key press, one reading: a card that slides on after the cursor reached it (the
+        // finale's chooser scrolls) changes its key again with the same text.
+        if (fromKey && _focusSaidForKey == _navKeyAt && string.Equals(text, _focusSaid, StringComparison.OrdinalIgnoreCase)) repeat = true;
         if (text.Length > 0 && !repeat) ctx.Say(text, interrupt: fromKey);
         _focusSaid = text;
         _focusSaidAt = DateTime.UtcNow;
+        _focusSaidForKey = fromKey ? _navKeyAt : default;
         // The card's details, then the rules behind the status icons in its text.
         ctx.FocusItem(diceMode ? lines : lines.Concat(CardText.Keywords(ctx, Selected)));
     }
@@ -220,7 +226,7 @@ public sealed partial class CombatHandler : ScreenHandler
 
     private bool _paused;
     private Paragraph? _dialog;
-    private DateTime _navKeyAt, _focusSaidAt, _quietUntil;
+    private DateTime _navKeyAt, _focusSaidAt, _quietUntil, _focusSaidForKey;
     private NavKey _navKey;
     private string _focusSaid = "";
 
@@ -233,6 +239,9 @@ public sealed partial class CombatHandler : ScreenHandler
         // The board (CombatBoard.cs): rows, the card and dice cursors, holding and playing. In
         // the game's own dice mode, on a panel's buttons and under prompts the keys reach the game.
         if (OnBoardKey(ctx, key)) return true;
+        // The finale's chooser has no way back once open (B does nothing there): say what it wants.
+        if (key == NavKey.Back && ChoosingFighter(ctx))
+            ctx.Say(TextCleanup.JoinSentences(Strings.T("finale.choose"), ChooserText(ctx)), interrupt: true);
         return base.OnKey(ctx, key);
     }
 
@@ -247,7 +256,7 @@ public sealed partial class CombatHandler : ScreenHandler
         if (BareNumber().IsMatch(p.Text) || HealthFraction().IsMatch(p.Text)) return false;
         if (HealthLead().IsMatch(p.Text)) return false;   // "15/24 FURY": the health bar and its label
         if (_cardRects.Any(r => r.Contains(p))) return false;
-        if (InFleePanel(ctx, p)) return false;
+        if (InFleePanel(ctx, p) || InLimitPanel(ctx, p)) return false;
         if (_narrator.FighterNames.Any(n => StageCleaner.Key(n) == p.Key)) return false;
         if (StageCleaner.IsDiceCount(p.Text) || DiceBonusText().IsMatch(p.Text)) return false;
 
@@ -269,12 +278,15 @@ public sealed partial class CombatHandler : ScreenHandler
     protected override int DeadKeyDelayMs => 300;
 
     // With a dice or a card held, Enter on a panel plays the pair: "Press Enter to heat ray" would be wrong.
-    protected override bool QuietFocus(ScreenContext ctx) => _hold != null;
+    // In the finale's fighter chooser the card under the cursor already names the fighter and its
+    // health; its Select button said it all a second time.
+    protected override bool QuietFocus(ScreenContext ctx) => _hold != null || ChoosingFighter(ctx);
 
     protected override bool ReadColumnAboveTwins => false;
 
     protected override string DescribeFocusBrief(ScreenContext ctx)
     {
+        if (ChoosingFighter(ctx)) return ChooserText(ctx);
         // A menu or panel with the game's focus answers for itself, never the card under it.
         if (ctx.State.Focus != null || _paused) return DescribeFocus(ctx);
         // While somebody is talking the arrows move nothing: say the line again, not a card.
@@ -386,8 +398,9 @@ public sealed partial class CombatHandler : ScreenHandler
         var dice = ctx.Bridge.Pluck("{Game}.player.dicepool", "basevalue", "modifier", "assigned.name");
         if (dice != null)
         {
-            var free = dice.Where(d => d[0].Exists && !d[2].Exists).Select(d => (d[0].AsInt() + d[1].AsInt()).ToString()).ToList();
-            parts.Add(free.Count == 0 ? Strings.T("dice.none") : Strings.T("dice.list", string.Join(", ", free)));
+            var free = dice.Where(d => d[0].Exists && !d[2].Exists).Select(d => Coins.Value(d[0].AsInt() + d[1].AsInt())).ToList();
+            parts.Add(free.Count == 0 ? Strings.T(Coins.On ? "coins.none" : "dice.none")
+                                      : Strings.T(Coins.On ? "coins.list" : "dice.list", string.Join(", ", free)));
         }
         var skill = DescribeSkillPanel(ctx);
         if (skill.Length > 0) parts.Add(skill);
