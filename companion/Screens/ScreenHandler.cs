@@ -150,7 +150,7 @@ public class ScreenHandler
                 _announcedY = focus.Y;
                 // The same button come to rest somewhere else (a popup that slid away with its
                 // OK still focused) is not news; a twin of it is ("Buy, 2 of 3").
-                if (moved) return;
+                if (moved || QuietFocus(ctx)) return;
                 var text = DescribeFocus(ctx);
                 // Text that was just announced comes first; the button belongs after it, so it
                 // must not jump the queue the way an answer to a key press does.
@@ -175,6 +175,9 @@ public class ScreenHandler
             _toggleSeen = toggle;
         }
     }
+
+    /// <summary>True while a focused button is not what Enter does (a battle card's panel while a dice is held): it is not announced.</summary>
+    protected virtual bool QuietFocus(ScreenContext ctx) => false;
 
     /// <summary>Once per visit, after the opening text and before the first focus echo.</summary>
     protected virtual void OnEntryRead(ScreenContext ctx) { }
@@ -208,7 +211,7 @@ public class ScreenHandler
             if (labels.Contains(p.Key)) continue;
             if (ctx.State.Focus?.RawLabel == SliderLabel && IsSliderValue(p.Text)) continue;   // said with the slider
             if (!ShouldSpeak(ctx, p)) continue;
-            ctx.SayEvent(TutorialHints.Apply(p.Text));
+            ctx.SayEvent(TutorialHints.Apply(p.Text, english => ctx.Bridge.Eval("{MyLocale}.translate(" + Bridge.GameValue.Quote(english) + ")").AsString()));
             spoke = true;
         }
         return spoke;

@@ -43,6 +43,9 @@ public static class Program
         try { Console.Title = "Dicey Dungeons Accessibility"; } catch { /* no console: the Mac app */ }
 
         if (args.Contains("--selftest")) return SelfTest();
+        if (args.Contains("--textaudit"))
+            return TextAudit.Run(ArgValue(args, "--textaudit") is { } dir && !dir.StartsWith("--") ? dir : new Config().GameDirectory,
+                                 int.TryParse(ArgValue(args, "--examples"), out var examples) ? examples : 3, ArgValue(args, "--show"));
         _startedByGame = args.Contains("--started-by-game");
 
         var configPath = ArgValue(args, "--config") ?? Config.DefaultPath;
@@ -54,6 +57,15 @@ public static class Program
         _log = new EventLog(Path.Combine(dataDir, "diceya11y.log"), echoToConsole: true);
         _log.Write($"DiceyA11y starting. Config: {configPath}");
         if (_startedByGame) _log.Write("Started by the bridge: the game was launched without the mod (Steam's Play button without launch options?).");
+
+        // The game's language from its save, so the very first lines are already in it (they
+        // are spoken before the game can be asked; a player heard them in English).
+        if (GameLanguage.FromSave() is { } savedLanguage)
+        {
+            Strings.SetLanguage(savedLanguage);
+            Screens.StageCleaner.Language = savedLanguage;
+            _log.Write("Saved game language: " + savedLanguage);
+        }
 
         _buffers = new BufferManager(config.MaxEventBuffer);
         _speech = new ScreenReaderOutput(config, _log.Write);
@@ -183,7 +195,7 @@ public static class Program
         catch (Exception ex)
         {
             _log.Write("ERROR launching the game: " + ex.Message);
-            _speech.Say("Could not start Dicey Dungeons. " + ex.Message, interrupt: true);
+            _speech.Say(Strings.T("launch.failed", ex.Message), interrupt: true);
             exitCode = 3;
         }
 
@@ -212,6 +224,7 @@ public static class Program
     /// </summary>
     private static int SelfTest()
     {
+        Console.OutputEncoding = System.Text.Encoding.UTF8;   // the cases are in every language the game has
         (string Input, string Expected)[] cases =
         {
             // Captured verbatim from diceya11y-game.log.
@@ -227,7 +240,9 @@ public static class Program
         (string Input, string Expected)[] hints =
         {
             ("Desde aquí puedes reorganizar tu equipo.", "Desde aquí puedes reorganizar tu equipo. Press R to open the inventory."),
-            ("If you want, you can see what the enemy's moves are here.", "If you want, you can see what the enemy's moves are here. Press Tab to hear them."),
+            ("If you want, you can see what the enemy's moves are here.", "If you want, you can see what the enemy's moves are here. They are the row above your cards: press Up to hear them."),
+            ("Press Enter to select your Sword.", "Press Enter to select your Sword."),
+            ("Drag your dice to the sword to use it.", "Drag your dice to the sword to use it. Press Enter on the Sword, then Enter on a dice."),
             ("It's another enemy!", "It's another enemy!"),
         };
         (string[] Lines, string Expected)[] joins =
@@ -235,6 +250,7 @@ public static class Program
             (new[] { "¡RECIBES", "UN DADO EXTRA!" }, "¡RECIBES UN DADO EXTRA!"),
             (new[] { "Choose a reward!", "Sword" }, "Choose a reward! Sword"),
             (new[] { "A line", "continues here" }, "A line continues here"),
+            (new[] { "5 Schaden durch Schock,", "Schock bei einer 6" }, "5 Schaden durch Schock, Schock bei einer 6"),
         };
         Console.WriteLine(TextCleanup.JoinSentences("An extra dice!", "Press Enter to take") == "An extra dice! Press Enter to take" ? "ok    JoinSentences after !" : "FAIL  JoinSentences after !");
 
@@ -263,6 +279,62 @@ public static class Program
                 Console.WriteLine($"        actual   \"{actual}\"");
             }
         }
+
+        // StageCleaner in the game's languages: lines from data/text/locale/*/ (and the live
+        // preview "Deal [fire]4[] damage"). --textaudit runs every line of the game the same way.
+        (string Language, string Input, string Expected)[] stage =
+        {
+            ("en", "Deal [fire]4[] damage",                  "Deal 4 fire damage"),
+            ("en", "[fire]6 dmg + [fire]1 burn",             "6 fire damage + 1 burn"),
+            ("en", "Do [fire]8 fire damage",                 "Do 8 fire damage"),
+            ("en", "Costs [heart]2[] hp to extinguish.",     "Costs 2 health to extinguish."),
+            ("en", "Level up in [star][] 6",                 "Level up in 6 experience"),
+            ("es", "Hace [fire]5 de daño",                   "Hace 5 de daño de fuego"),
+            ("es", "Pierde [heart]2 PS",                     "Pierde 2 de vida"),
+            ("fr", "Fait perdre [heart]2 PV",                "Fait perdre 2 points de vie"),
+            ("fr", "Vole [gold]12 PO",                       "Vole 12 pièces d'or"),
+            ("fr", "Coût : [gold]5",                         "Coût: 5 pièces d'or"),
+            ("fr", "[fire]5 dégâts",                         "5 dégâts de feu"),
+            ("de", "[fire]5 Schaden",                        "5 Schaden durch Feuer"),
+            ("de", "Verliere [heart]5 Gesundheit",           "Verliere 5 Gesundheit"),
+            ("it", "Ripristina [heal]4[] PV",                "Ripristina 4 di salute"),
+            ("nl", "Incasseer 7[fire] schade",               "Incasseer 7 schade door vuur"),
+            ("ru", "Нанести [fire]5 урона",                  "Нанести 5 урона огнём"),
+            ("pl", "Zadaj obrażenia [fire]5",                "Zadaj obrażenia od ognia 5"),
+            ("pl", "Obr. [shock]2",                          "Obrażenia od porażenia 2"),
+            ("pl", "Ukradnij złoto [gold]1",                 "Ukradnij złoto 1"),
+            ("cy", "Gwneud [fire]niwed o 4",                 "Gwneud niwed tân o 4"),
+            ("cy", "Gwneud [fire]niwed tân o 8",             "Gwneud niwed tân o 8"),
+            ("tr", "[fire]5 hasar verir",                    "5 ateş hasarı verir"),
+            ("ja", "[fire][]5ダメージを与える",               "5炎ダメージを与える"),
+            ("ja", "[gold][]1ゴールドを盗む",                 "1 ゴールドを盗む"),
+            ("ko", "[fire]5 피해를 입힌다",                   "5 화염 피해를 입힌다"),
+            ("sc", "造成[fire]5[]点伤害",                     "造成5 点火焰伤害"),
+        };
+        (string Language, string Text, bool DiceCount, bool Turn)[] hud =
+        {
+            ("en", "2 dice", true, false), ("en", "TURN 1", false, true), ("en", "Deal 2 damage", false, false),
+            ("fr", "3 dés", true, false), ("fr", "TOUR 4", false, true), ("ru", "кубиков: 3", true, false), ("ru", "ХОД 2", false, true),
+            ("ja", "サイコロ3個", true, false), ("ja", "ターン 3", false, true), ("pl", "kostki: 2", true, false), ("de", "RUNDE 5", false, true),
+        };
+        foreach (var (language, input, expected) in stage)
+        {
+            Strings.SetLanguage(language);
+            StageCleaner.Language = language;
+            var actual = StageCleaner.Clean(input);
+            if (actual != expected) { failures++; Console.WriteLine($"FAIL  {language} \"{input}\" -> \"{actual}\", expected \"{expected}\""); }
+            else Console.WriteLine($"ok    {language} \"{input}\" -> \"{actual}\"");
+        }
+        foreach (var (language, text, diceCount, turn) in hud)
+        {
+            Strings.SetLanguage(language);
+            StageCleaner.Language = language;
+            var ok = StageCleaner.IsDiceCount(text) == diceCount && StageCleaner.IsTurnLabel(text) == turn;
+            if (!ok) failures++;
+            Console.WriteLine($"{(ok ? "ok  " : "FAIL")}  {language} HUD \"{text}\"");
+        }
+        Strings.SetLanguage("en");
+        StageCleaner.Language = "en";
 
         foreach (var problem in Strings.CheckTables())
         {

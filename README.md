@@ -133,8 +133,9 @@ while playing.
 | **Q**, **W** | Shoulder buttons |
 | **F11** | Pause menu (Start): continue, options, mods |
 | **Backspace** | Back/Select button |
-| **Tab**, **Shift+Tab** | In battle: next / previous group: enemy cards, enemy status effects, your status effects, your actions |
-| **Up**, **Down** | In battle: next / previous item of the current group (Left and Right stay on your cards) |
+| **Up**, **Down** | In battle: the row above / below: the enemy, its cards, your cards, your dice, you, your actions |
+| **Tab**, **Shift+Tab** | In battle: next / previous row, going round from the last to the first |
+| **Left**, **Right** | In battle: move along the current row |
 | **Left Control** | Stops speech |
 
 When the game shows a gamepad button in a prompt, the mod says the key instead
@@ -142,21 +143,32 @@ When the game shows a gamepad button in a prompt, the mod says the key instead
 
 ### In battle
 
-Arrow keys move between your cards; each is read with its text and what dice it takes.
-Enter picks the card; now the arrows move between your dice, and each is read with what
-the card would do with it ("dice 5. Does 5 damage"). Enter plays it, Escape backs out.
-**E** ends your turn. Damage, healing, status effects, what the enemy plays and whose turn
-it is are spoken as they happen. A status effect is explained the first time it appears in a
-fight ("Frog shield 3. Blocks the opponent's damage").
+The battle is laid out in six rows, from top to bottom: the enemy (its health, dice and what
+it is strong or weak against, then its status effects), the enemy's cards, your cards, your
+dice, you (health, dice, limit break, level and gold, then your status effects), and your
+actions (the limit break, a Reunion skill, the Jester's discard, the Witch's throw, ending the
+turn, fleeing). **Up** and **Down** move between the rows, **Tab** and **Shift+Tab** too (and go
+round from the last to the first), **Left** and **Right** move along a row. Every item is read
+with its place ("2 of 3"), and you can look at everything at any time, even during the enemy's
+turn.
 
-Everything else on the board is in four groups. **Tab** and **Shift+Tab** move between them:
-the enemy's cards, the enemy's status effects, your status effects, and your actions (the
-limit break with its charge, a Reunion skill, the Jester's discard, fleeing). **Down** and
-**Up** move within the group (Left and Right stay on your own cards); each item is read with its place ("2 of 3"). The item
-also becomes the current review list, so **Ctrl+Up** reads its details line by line, ending
-with the keywords its text names: a card that says "Do 3 burn damage" gets a "Burn: ..." line
-with the game's own rule for it. The same keyword lines follow your own cards as the arrows
-move over them.
+You can play a dice from either side, as a sighted player does:
+
+- **Dice first**: go to your dice, press **Enter** on one, and you are taken to your cards.
+  Each card now says what it would do with that dice ("Sword, do 6 damage"), or that it does
+  not take it. **Enter** plays it there.
+- **Card first**: press **Enter** on a card, and you are taken to your dice. Each dice says
+  what the card would do with it. **Enter** plays it.
+- **Escape** puts back what you picked. You start on the first card or dice that fits.
+
+**E** ends your turn (or Enter on "End turn" in the actions row). Damage, healing, status
+effects, what the enemy plays and whose turn it is are spoken as they happen. A status effect is
+explained the first time it appears in a fight ("Frog shield 3. Blocks the opponent's damage").
+
+Each item also becomes the current review list, so **Ctrl+Up** reads its details line by line:
+for a dice, which cards it fits and which it does not; for a card, its slots and the keywords
+its text names (a card that says "Do 3 burn damage" gets a "Burn: ..." line with the game's own
+rule for it).
 
 - **W** uses your limit break once the mod says it is ready (Enter activates, Escape cancels).
 - **Backspace** asks to flee the fight.
@@ -168,7 +180,8 @@ move over them.
   card to destroy; each choice says which gadget it becomes and what that gadget does.
 - **Witch**: play a dice on the spellbook panel to summon the spell on the page with that
   number (each dice tells you what it would summon), then choose a spell slot with the
-  arrows and Enter. **R** on the map opens the spellbook to prepare spells. When you find a
+  arrows and Enter. The book only takes the numbers of its written pages; **R** throws a
+  dice for 1 damage instead. **R** on the map opens the spellbook to prepare spells. When you find a
   new spell, up and down go through the six pages of your book ("Page 5 of 6, empty"),
   Enter writes the spell on that page (replacing what is there), Escape leaves it, and Q
   shows the upgraded spell.
@@ -263,7 +276,7 @@ cuts off the previous focus reading, as any screen reader does.
 Plug in any controller the game itself accepts and the
 mod takes it over: it says "Controller ready", and from then on every button goes through the
 mod exactly as the keys do, so your presses cut off the speech before them and the mod's own
-helpers (the card list, the map cursor, the battle groups, the review lists) work on the pad.
+helpers (the battle rows, the map cursor, the review lists) work on the pad.
 Prompts and help name buttons while you play on the controller and keys once you touch the
 keyboard again.
 
@@ -272,7 +285,7 @@ keyboard again.
 | **D-pad** or **left stick** | Move (the arrow keys) |
 | **A**, **B**, **X**, **Y**, **LB**, **RB**, **Start** | As in the game (Enter, Escape, E, R, Q, W, F11) |
 | **Back** (View, Select, Share) tapped | The game's Back button (Backspace): flee in battle |
-| **Right trigger / left trigger** | In battle: next / previous group (Tab / Shift+Tab). On the map: next / previous point of interest (period / comma) |
+| **Right trigger / left trigger** | In battle: next / previous row (Tab / Shift+Tab). On the map: next / previous point of interest (period / comma) |
 | **Left stick click** | On the map: walk to the cursor (P) |
 | **Right stick click** | On the map: cursor back to your space and what is around it (Space). Elsewhere: stop speech |
 | **Right stick** | Review lists: up / down step through the current list, left / right change list (Ctrl + arrows) |

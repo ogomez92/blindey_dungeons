@@ -110,6 +110,8 @@ public sealed class BridgeClient : IDisposable
     {
         ".translate(", ".translatearray(", ".getequipmenttemplate(", ".getstring(", ".getitem(", ".keys(", ".get(",
         ".isopen(", ".numepisodeswon(", ".toString(",
+        // The battle board's rule queries (states.Combat) and the enemy's innate text (elements.Innate).
+        ".dicematchesslot(", ".isdicevalidonequipment(", "Innate}.description(",
     };
 
     /// <summary>Diagnostics: the reads of the current scope that were not answered ahead of time.</summary>
@@ -124,10 +126,14 @@ public sealed class BridgeClient : IDisposable
     private readonly Dictionary<string, List<string>> _learned = new();
     private readonly HashSet<string> _asked = new();
 
+    private static readonly System.Text.RegularExpressions.Regex QuotedText = new("\"(?:[^\"\\\\]|\\\\.)*\"", System.Text.RegularExpressions.RegexOptions.Compiled);
+
     private static bool IsPureRead(string command, string argument)
     {
         if (Array.IndexOf(ReadCommands, command) < 0) return false;
-        var rest = argument;
+        // Text inside quotes is data: "Try another puzzle (Your retries are restored)" once made
+        // every read after it uncacheable, and each key of a Reunion fight cost 250 ms.
+        var rest = QuotedText.Replace(argument, "\"\"");
         foreach (var call in PureCalls) rest = rest.Replace(call, "");
         if (rest.Contains('(')) return false;
         // Handles expire; only #0 (the application object) is stable across polls.
@@ -204,6 +210,12 @@ public sealed class BridgeClient : IDisposable
 
     public void WarmBatch(params string[] expressions) => Warm(new[] { ("batch", string.Join(Unit, expressions)) });
 
+    /// <summary>
+    /// Sends ahead, together, the reads another scope made last time (a key press that needs what
+    /// the poll reads: one or two frames instead of one each).
+    /// </summary>
+    public void WarmFrom(string learnKey) => WarmLearned(learnKey);
+
     /// <summary>Drops this thread's remembered reads: the next read of a value that is still changing (a cursor being waited on) goes to the game.</summary>
     public void ForgetReads()
     {
@@ -274,6 +286,28 @@ public sealed class BridgeClient : IDisposable
         // (A reply that never comes leaves its entry behind until the connection drops.)
         return tcs.Task;
     }
+
+    /// <summary>
+    /// Sends every request at once and waits for all the replies: the bridge serves them in
+    /// order on the same frame, so a cursor write, a dice moved and a sound cost one frame
+    /// together instead of one each. Meant for writes and calls: it forgets this thread's reads.
+    /// </summary>
+    public string[] RequestAll(IReadOnlyList<(string Command, string Argument)> requests, int timeoutMs = 3000)
+    {
+        var cache = _cache;
+        if (cache != null && _cacheThread == Environment.CurrentManagedThreadId) cache.Clear();
+        var tasks = requests.Select(r => Send(r.Command, r.Argument, null)).ToList();
+        var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
+        return tasks.Select(t =>
+        {
+            var left = deadline - DateTime.UtcNow;
+            return t.Wait(left > TimeSpan.Zero ? left : TimeSpan.Zero) ? t.Result : "!timeout";
+        }).ToArray();
+    }
+
+    /// <summary>The request <see cref="SetField"/> makes, for <see cref="RequestAll"/>.</summary>
+    public static (string Command, string Argument) SetRequest(string target, string field, string valueExpression)
+        => ("set", string.Join(Unit, target, field, valueExpression));
 
     public GameValue Eval(string expression) => new(Request("eval", expression));
 

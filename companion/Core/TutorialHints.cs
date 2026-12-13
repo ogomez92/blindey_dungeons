@@ -58,15 +58,38 @@ public static class TutorialHints
         }, "hint.enemy_moves"),
     };
 
+    /// <summary>
+    /// Lines matched through the game's own translation (MyLocale.translate takes the English
+    /// line, "|" breaks and tags included, and gives this language's), so every language the game
+    /// has is covered without a copy here. While a tutorial box is up Enter is the game's (the
+    /// tutorial waits for its own steps), so the mouse line is turned into the game's gamepad
+    /// steps, which the mod's card-first order follows too.
+    /// </summary>
+    private static readonly (string English, string HintKey)[] TranslatedHints =
+    {
+        ("Drag your dice to the|sword to use it.", "hint.drag"),
+    };
+
     private static string Key(string text) => string.Concat(Screens.StageCleaner.Key(text).Where(c => !char.IsWhiteSpace(c)));
 
-    /// <summary>The text with the mod's hint appended when it is one of the known lines.</summary>
-    public static string Apply(string text)
+    /// <summary>
+    /// The text with the mod's hint appended when it is one of the known lines.
+    /// <paramref name="translate"/> gives the game's raw translation of an English line.
+    /// </summary>
+    public static string Apply(string text, Func<string, string>? translate = null)
     {
         var key = Key(text);
         foreach (var (lines, hint) in Hints)
             if (lines.Any(l => key.StartsWith(Key(l), StringComparison.Ordinal)))
                 return text.TrimEnd() + " " + Strings.T(hint);
+        foreach (var (english, hint) in TranslatedHints)
+        {
+            var line = translate?.Invoke(english);
+            if (string.IsNullOrEmpty(line)) line = english;
+            var lineKey = Key(Screens.StageCleaner.Clean(line));
+            if (lineKey.Length > 0 && key.StartsWith(lineKey, StringComparison.Ordinal))
+                return text.TrimEnd() + " " + Strings.T(hint);
+        }
         return text;
     }
 }

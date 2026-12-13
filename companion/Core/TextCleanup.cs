@@ -181,7 +181,8 @@ public static partial class TextCleanup
             if (sb.Length > 0)
             {
                 var last = sb[^1];
-                var ended = ".!?:;".Contains(last);
+                // A line ending in a comma runs on ("5 Schaden durch Schock, | Schock bei einer 6").
+                var ended = ".!?:;,、，".Contains(last);
                 var continues = !ended
                                 && (char.IsLower(line[0]) || line.Where(char.IsLetter).All(char.IsUpper) && sb.ToString().Where(char.IsLetter).All(char.IsUpper));
                 sb.Append(continues || ended ? " " : ". ");

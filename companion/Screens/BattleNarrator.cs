@@ -93,6 +93,8 @@ public sealed class BattleNarrator
         _explained.Clear();
     }
 
+    private static bool _boardHintSaid;
+
     /// <summary>Statuses whose rules text has been said this battle: "Frozen" needs explaining once, not every turn.</summary>
     private readonly HashSet<string> _explained = new();
 
@@ -246,7 +248,8 @@ public sealed class BattleNarrator
         ctx.SayEvent(Strings.T("battle.start", enemy.Name, Health(enemy), Health(player)));
         if (ctx.Config.AnnounceEnemyEquipment && enemy.Cards.Count > 0)
             ctx.SayEvent(Strings.T("battle.enemy_cards", enemy.Name, string.Join(", ", enemy.Cards.Select(c => c.Name))));
-        ctx.SayEvent(Strings.T("battle.groups_hint"));
+        // How the board works, once per session: every battle it was the same paragraph again.
+        if (!_boardHintSaid) { _boardHintSaid = true; ctx.SayEvent(Strings.T("battle.groups_hint")); }
         foreach (var (f, who) in new[] { (player, Strings.T("battle.you")), (enemy, enemy.Name) })
             if (f.Statuses.Count > 0) ctx.SayEvent(who + " " + string.Join(", ", f.Statuses.Select(Describe)));
     }
@@ -523,6 +526,30 @@ public sealed class BattleNarrator
 
     /// <summary>Ctrl+E. The game only ever has one enemy at a time.</summary>
     public string DescribeEnemyHealth() => _enemy == null ? Strings.T("status.battle_only") : _enemy.Name + ", " + Health(_enemy);
+
+    /// <summary>
+    /// The first item of the battle board's enemy and "you" rows: what the HUD shows beside the
+    /// fighter (name, health, dice, the limit break bar, the Robot's CPU). Line 0 is spoken; the
+    /// rest are its details. Null before the battle has been read.
+    /// </summary>
+    public List<string>? FighterLines(bool player)
+    {
+        var f = player ? _player : _enemy;
+        if (f == null) return null;
+        var lines = new List<string> { TextCleanup.Join(f.Name, Health(f), DiceCount(f)) };
+        if (f.LimitMax > 0) lines[0] = TextCleanup.Join(lines[0], Strings.T("battle.limit", f.Limit, f.LimitMax));
+        if (f.CpuTarget > 0) lines[0] = TextCleanup.Join(lines[0], Strings.T("robot.cpu", f.CpuTotal, f.CpuTarget));
+        if (player)
+        {
+            lines.Add(Strings.T("map.level", f.Level));
+            lines.Add(Strings.T("icon.gold", f.Gold));
+        }
+        return lines;
+    }
+
+    /// <summary>Your cards as the narrator last read them, for the board while it is not your turn (they are off screen then).</summary>
+    public List<(string Text, string Detail)> PlayerCards
+        => _player == null ? new() : _player.Cards.Where(c => c.InHand).Select(c => (Describe(c), c.Detail)).ToList();
 
     public string DescribeBoth()
     {

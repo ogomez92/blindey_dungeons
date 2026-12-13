@@ -151,18 +151,12 @@ applies. The keyboard hook swallows them, so nothing acts twice. Default map: ar
 d-pad, Enter/Space = A, Escape = B, E = X, R = Y, Q/W = shoulders, F11 = Start,
 Backspace = Back. Space is A everywhere but
 the map (there it recentres the map cursor); comma, period and P exist only for the map and
-never reach the pad. Tab / Shift+Tab are the mod's own
-(`NavKey.GroupNext/GroupPrevious/ItemNext/ItemPrevious`, `CombatGroups.cs`): in battle Tab
-moves between four groups (enemy cards, enemy statuses, your statuses, your actions) and Up /
-Down within one whenever the card list has the arrows (`CardListActive`; Left / Right stay the
-card list, Up / Down used to be their twins); every item fills the item review list with its details plus keyword
-lines (`StatusKeywords`: the status effects behind the icons in the card's raw text, from
-`data/text/statuseffects.csv`, translated by the game). Enemy cards are read from the card
-objects, never the stage (off the preview they are parked over the player's cards). In battle
+never reach the pad. Tab / Shift+Tab are the mod's own (`NavKey.GroupNext/GroupPrevious`): in
+battle they move between the board's rows and wrap (§6). Every battle item fills the item review
+list with its details plus keyword lines (`StatusKeywords`: the status effects behind the icons
+in the card's raw text, from `data/text/statuseffects.csv`, translated by the game). In battle
 the tooltips are no longer put on the item list: the limit break's tooltip read as if it
-belonged to whatever card was focused. (Tab used to hold the right stick up, the game's
-on-screen preview: every card was read in one go, and the release handler slept 1.6 s on the
-key-action queue, so the next arrow waited behind it.)
+belonged to whatever card was focused.
 Left Control stops speech through `HotkeyHook.BindObserved`: the hook runs the action and
 passes the key on, so it is still the Control of Ctrl+D and Alt+Tab.
 **What the hook swallows.** It is a low-level (system-wide) hook because the game is a native
@@ -221,7 +215,19 @@ before y the game reads a horizontal push and walks to the wrong map node (seen)
   the new line.
 - `StageCleaner` handles the game's markup: layout/colour/size tags dropped, `[x_button]`
   glyphs become the bound key, `[gold]12` becomes "12 gold", `[comma]`, language-name
-  images, and stick wording rewritten to arrow keys per language.
+  images, and stick wording rewritten to arrow keys per language. Whatever depends on the
+  game's own words is a per-language table, `StageCleaner.Wording.cs`, read from each
+  `data/text/locale/<code>/*.csv`: the words that already name a unit after `[heart]5` /
+  `[gold]5` (so no "2 points de vie PV"), unit abbreviations said in full ("PV", "PS", "PZ",
+  "PO"; none for ja/ko, which say HP), the damage word after an element icon, and the HUD's
+  "TURN". "Deal [fire]5 damage" is the only place the element is stated, so `damage.<element>`
+  is said in place of the game's damage word, which it gets as `{0}` ("{0} огнём": "5 урона
+  огнём", the game's case kept). Polish puts the word first ("obrażenia [fire]5"). Some
+  translations drop the damage word ("Fa [fire]6[;]" in Catalan): those lose the element.
+  `DiceyA11y.exe --textaudit "<game>" [--examples N] [--show <regex>]` cleans every cell of
+  every language and counts leftover markup, units said twice, abbreviations, lost
+  elements and English from the mod (2026-12-13: 0 everywhere but the dropped damage words
+  and the raw names of unknown placeholders such as `<slotdoubles>`).
 
 ### The cost of reading, and the frame cache
 
@@ -333,66 +339,80 @@ become EMPTY (seen 2026-10-16), so the comma/period cycle is what is left on the
 first map of a session says once that comma/period, Space and F1 exist (`map.hint`): a
 play-test showed players walking whole floors by the arrows alone, not knowing them.
 
-**Battle (`CombatHandler` + `BattleNarrator`)** — `states.Combat` statics:
-`gamepad_selectedequipment` (cursor on a card), `gamepad_dicemode`, `gamepad_hoverdice`,
-`state` (`playerturn:allocatedice`, `monsterturn:...`), `turn` (`player` / `monster`),
-`previewingequipment`. Flow: d-pad between cards → A → choose dice → A plays it; B backs
-out; X ends the turn; **right stick up (held) shows the enemy's cards**. **The mod owns the
-card cursor** (`CombatHandler.MoveCardCursor`, second play-test): the game stacks two small
-cards in one column (Matchstick over Bump) and only Down reaches the lower one, which a blind
-player finds by chance. In card mode the arrows never reach the pad as pressed; the cards are
-one list (`ListCards`: ready, shown, on screen, ordered by `tx` then `ty`), Left/Up = previous,
-Right/Down = next, no wrap, the ends repeat the card, and every card is spoken with its
-position ("2 of 5": tells twins apart, marks the end). The move is made by **the game's own
-d-pad**: one press of the button that leads to the wanted card (Up/Down inside a column;
-Left/Right across, after writing `gamepad_preferredrow` = the card's `displayrow`, which is
-what picks between two stacked cards when the cursor leaves a TALL card - verified; leaving a
-small card the game puts that card's own row back every frame, whatever was written, and lands
-on the same row of the next column, so `AwaitingListMove` adds one Up/Down press when the
-cursor arrives in the wanted column on the other card - third play-test, the Thief's Snake Eye
-Charm under Poison Needle was "refused" that way and dropped from the list every turn), so the
-game's click and highlight follow.
-A first version only wrote `gamepad_selectedequipment`: it worked but was silent, and the
-player missed the click at once. There is no such write any more: the game undoes it every
-frame for a card it refuses. `AwaitingListMove` gives the cursor 300 ms to arrive; if it does
-not, the same button is pressed once more (the game let a press pass in the moment after a card
-was played, while the used card slid away, and Combat Roll was dropped from the list that way in
-the second play-test; `Combat.state` stays `playerturn:allocatedice` through that animation, so
-the state cannot be the guard), and only after a second miss does the card leave the list for
-the turn (`_refused`), the log says `Card list: the game kept the cursor on ... twice`, and the
-player hears where the cursor still is.
-**Fast arrows (fixed 2026-10-06, players reported skipped cards).** Keys are handled one at a
-time, but the move they start is finished by the poll, so a second arrow used to read the
-cursor where it had been: both pressed Right from the same card, the game moved twice, the
-retry pressed a third time and the card between was dropped as refused. Now each arrow first
-waits for the last move to land (`FinishListMove`: reads the cursor every frame, runs
-`AwaitingListMove`'s retry and vertical step itself, then `BridgeClient.RefreshReads` so the
-reads sent ahead are fresh again). It names a card that was passed but never spoken ("Spanner,
-2 of 4"). The poll may have had no time to speak it, or it saw the gadget's button still focused
-for one frame after the cursor left the panel. `Press` releases the previous press before the
-next one: a second Down while the button was still held moved nothing. `CardListActive` reads
-the focused button fresh: with the poll's copy, an arrow just after leaving the Inventor's gadget
-went to the game's own d-pad, which wraps, and repeats on its own after ~300 ms held (measured).
-**Two presses that both landed (2026-10-22, "Right from Sword clicked twice and skipped the
-Shovel").** Cause not pinned down; two candidates are handled. When the retry's second press
-carries the cursor past the wanted card (the first press only landed late), `AwaitingListMove`
-presses once back toward it instead of refusing it. And the 60 ms release runs on a thread of
-its own, not the thread pool: held past ~300 ms the game repeats the button by itself. The log
-names every move (`Card list: Right from Sword to Shovel.`), every key (`Key: Right`, from
-`Program.NavDown`), a step back, and a release later than 200 ms. The step back has not been seen
-in a real fight (needs three cards and a late press).
-`tools/rapidkeys.py` types arrows through the hook's own queue (dev command `press <Key> <ms>`)
-at chosen gaps and checks where the cursor ends. Old code: 3 wrong in 26 runs. New: 0 in 68,
-across Inventor, Robot, Thief and Jester. Keys stay with the game in
-dice mode, in `gamepad_buttonmode`, under prompts, with a textbox open, and when several
-buttons are up (jackpot prizes, the six request dice); a panel with ONE focused button (the
-Robot's Calculate focuses as soon as the cursor is on the panel) is just a list item, because
-the game's own arrows wrap from it to some other card. Verified per character with
-`tools/cardlist.py` (walks the list through the real key path; `tools/relaunch_installed.ps1`
-and `tools/reunion_fight.ps1` set the fights up): Warrior, Thief, Robot incl. jackpot, Inventor,
-Witch with all slots, Jester (in the list too: the game's own arrows wrap around her hand and
-Up/Down were dead; her deck panel is not in `Fighter.equipment` and the game skips it), Reunion
-Warrior / Thief / Witch. Not walked: Reunion Jester, Robot and Inventor, Halloween, the finale.
+**Battle (`CombatHandler` + `BattleNarrator`; one class in five files, listed at the top of
+`CombatHandler.cs`)** — `states.Combat` statics: `gamepad_selectedequipment` (cursor on a card),
+`gamepad_dicemode`, `gamepad_hoverdice`, `state` (`playerturn:allocatedice`, `monsterturn:...`),
+`turn` (`player` / `monster`), `previewingequipment`. The game's own flow: d-pad between cards → A
+→ choose dice → A plays it; B backs out; X ends the turn; right stick up (held) shows the enemy's
+cards.
+
+**The board (`CombatBoard.cs`, 2026-12-13).** A play-tester asked for the freedom a sighted player
+has: dice and cards in view at once, and a move started from either side ("my dice change every
+turn, so I start from them"). The battle is six rows: the enemy (name, health, dice, its innate
+abilities from `elements.Innate.description(key)` translated by the game, then its statuses), the
+enemy's cards (from the card objects), your cards, your dice, you, and your actions (limit break =
+RB, a Reunion skill panel = Y, the Jester's discard = Y, the Witch's throw = Y, end turn = X, flee
+= Back: Enter taps the button). Up / Down change row without wrapping (an edge says the row
+again), Tab / Shift+Tab wrap; Left / Right move along a row; every item says "n of m"; Ctrl+Up has
+the details (a dice lists the cards it fits and does not fit). Enter on a card or a dice holds it
+and goes to the other row, starting on the first item that fits; Enter there plays the pair;
+Escape puts it back. Off the player's turn the rows are only read (your cards then come from the
+narrator's last reading). What the board does to the game, all verified live:
+- **The card cursor is written**, `gamepad_selectedequipment = Game.player.equipment[i]`, with the
+  game's own click (`{audio.AudioControl}.play("gamepad_equipment_move")`), in one frame
+  (`BridgeClient.RequestAll`). This replaced the old card list, which pressed the game's d-pad and
+  waited: stacked cards needing `gamepad_preferredrow`, retries, presses landing late, and the
+  "Right clicked twice and skipped the Shovel" report of 2026-10-22 all went with it. The Jester's
+  hand keeps a cursor of its own, `gamepad_deckcolumn` (her place in the hand, left to right), and
+  puts `gamepad_selectedequipment` back to it every frame: both are written. A card the game still
+  refuses puts the cursor back where it was; the next poll notices (`_expect`) and leaves the card
+  out for the turn. A cursor the game moved itself (a new turn) is not a refusal. In mouse control
+  mode `ControlMode.notifyGamepadInput()` goes first.
+- **A dice is played with the mouse's drop.** The dice is carried over the card (`x` / `y` so that
+  its centre is inside the card, `Dice.istargetting`: the first open `slotpositions` entry plus
+  `Game.dicexoffset` / `diceyoffset`, else the card's middle) and `Combat.dropdiceonequipment(dice,
+  card)` plays it with every rule a drop has. It does nothing unless the dice is over the card,
+  and nothing for a dice the card refuses (the dice then stays where it was put, so the mod takes
+  it home: `LowerDie`). While the dice is over the card the card's panel draws the game's own
+  preview (`equipmentpanel.description[k].textfield._text`, "Do 6 damage", localized, every
+  modifier in), which is what a held pair says. The Thief's stolen-card panel and the Reunion
+  Thief's and Witch's panels are dropped on `Fighter.stolencard`.
+- **Whether a dice fits** is `Combat.dicematchesslot(value, slot)` on each open slot (the game's
+  rule: no to 1 on EVEN, no to 4 on MAX3). `isdicevalidonequipment` is not that test: it said yes to
+  a 1 on an even-only card and no to every dice on the Witch's book. Once one dice is on a DOUBLES
+  card, only the same number fits. Countdowns and combinations take any dice; a shocked card takes
+  what `CardText.ShockAccepts` says; the Witch's book only the numbers of its written, available
+  pages.
+- **A burning dice** costs its health when picked up (`Dice.applyburntoowner()`, which the game
+  calls on a grab): the mod calls it right before the drop. The drop alone put the fire out for
+  free (seen 2026-12-13).
+- **After a drop**: a countdown card says what is left; a two-slot card with one dice says "needs 1
+  more" (card first, the card stays held); a shocked card freed by one dice (`shockedsetting` 1
+  before the drop; the game clears it a few frames later) says so; a card the game wants fired
+  with a second A (Reunion Warrior, `Combat.canmanualfire(card)`) says "loaded, Enter plays it" and
+  the card row becomes current. A used card slides away over its neighbours, so the poll waits
+  450 ms for the stage before naming where the game put the cursor.
+- **Never write `gamepad_hoverdice` or `gamepad_selecteddice`.** They revert, and writing
+  `gamepad_selecteddice` made the game copy one dice's face onto another (a 6 became a second 5).
+- **Speed.** The poll reads the whole board (`ReadBoard`: cards, dice, what fits where) and the
+  other rows on every pass; the reads go out together (§5), so a key speaks from a snapshot at most
+  400 ms old unless the board itself changed (`_boardGeneration`), then sends its writes in one
+  frame. Measured 2026-12-13: 2-75 ms per key on every row, from 250-390 ms when each key read and
+  wrote one request at a time.
+- **The game keeps the keys** in its own dice mode, in `gamepad_buttonmode`, under the prompts and
+  the pause menu, during the Witch's slot choice, and when several buttons are up (jackpot prizes,
+  the six request dice). Under a tutorial or speech box Enter and Escape are the game's (the
+  tutorial waits for its own steps: A on the Sword, A on a dice); the arrows still browse. The
+  tutorial's first fight was played through on a fresh save this way (2026-12-13).
+- **The Witch** throws a dice with Y (`Game.throwdice`; a strip of its own under the book, "THROW
+  DICE (Y): Do 1 damage", while `SpellbookPublic.canthrowdice`). Her book never takes the number of
+  an empty page ("Dice doesn't fit!"), and a dice dropped over the strip did nothing. Y threw the
+  lowest dice both times it was tried: **HYPOTHESIS** that it always does.
+- Tested per character with `tools/boardtest.sh` (rows, both orders, Escape, a drop): Warrior,
+  Thief, Robot (Calculate, jackpot, countdown), Inventor (gadget, Spanner), Witch (book, slots,
+  throw), Jester (hand, discard); Reunion Warrior (loaded card, skill), Thief (loaned card, steal)
+  and Witch (panel); in French, German, Japanese and Russian. Not walked: Halloween, the finale's
+  switch card, Reunion Jester, Robot and Inventor.
 Card name and
 text are read off the stage from inside the card's rectangle (localized, live values);
 dice slots are pictures and come from `Equipment.slots` (`elements.DiceSlotType`).
@@ -403,11 +423,10 @@ Spiky Potion, 3 left" / ": ready"; the number left is `remainingcountdown - redu
 because the card ticks down one step every 0.12 s after the dice is spent); a status moving from the fighter onto cards as one event
 per card ("Sword shocked", "Sword weakened": cards are matched by name without the "-"
 modifier, so no lost/gained pair); a dice that fits no open slot of the chosen card is
-"not available for <card>" (`DiceFits`, the rules of `Game.slotcheckvalue`). After E the
+"not available for <card>" (`Fits`, the game's `Combat.dicematchesslot`). After E the
 state stays `playerturn:allocatedice` for ~2 s while cards slide away: the cursor is kept
-quiet for that time. Dead arrow keys repeat the speech line on screen when a textbox is
-open (`Tutorial.textboxes[*].actualtextbox.dismissed`, `Art.textboxmap`: **HYPOTHESIS**,
-seen only empty) or before the dice are thrown. The pause menu over a battle silences the
+quiet for that time. A textbox is open when `Tutorial.textboxes[*].actualtextbox.dismissed` is
+false or `Art.textboxmap` has keys (seen open for the tutorial and Madison's speech, 2026-12-13). The pause menu over a battle silences the
 card cursor entirely (`_paused`); its buttons stay registered for a moment after Continue, so
 `AnnounceChoices` ignores labels seen while paused and the 1.5 s after it closes (it once said
 "Choose a prize: Continue, Options, Back to title"). A status that appears on a fighter is
@@ -489,7 +508,7 @@ What is drawn and now read (audit of the published source, 2026-09-29, each veri
   `shocked_remainingcountdown`, `shocked_assigneddice`. NORMAL/EVEN/ODD/REQUIREn = shock (the type
   follows `Rules.shocktype`), setting 2 = Silence (two dice), SKILL = "Shocked?" (the game registers
   an "Unshock, lose 3 hp" button; the mod prefixes the card's name), COUNTDOWN = "Poison?",
-  MUSTEQUAL = two dice to a total. `DiceFits` follows the shock slot. A covered card is read as
+  MUSTEQUAL = two dice to a total. The board's `Fits` follows the shock slot. A covered card is read as
   name + requirement only: the caption and the rust counter are not drawn over the panel.
 - **Rust** (`totalusesremaining`, `Rules.inventor_equipmentrust`): uses left, > 12 drawn blank;
   1 -> -1 is "X rusted away".

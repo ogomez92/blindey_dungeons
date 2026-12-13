@@ -40,12 +40,12 @@ public sealed class GameLauncher : IDisposable
     {
         if (!Directory.Exists(_config.GameDirectory))
         {
-            problem = $"Game folder not found: {_config.GameDirectory}. Fix GameDirectory in {Config.DefaultPath}.";
+            problem = Strings.T("launch.no_folder", _config.GameDirectory, Config.DefaultPath);
             return false;
         }
         if (!File.Exists(ExecutablePath))
         {
-            problem = $"{GamePaths.ExecutableName} not found in {_config.GameDirectory}.";
+            problem = Strings.T("launch.no_exe", GamePaths.ExecutableName, _config.GameDirectory);
             return false;
         }
 
@@ -54,8 +54,7 @@ public sealed class GameLauncher : IDisposable
         var bridged = File.Exists(Path.Combine(GamePaths.LimeDirectory(_config.GameDirectory), GamePaths.OriginalLime));
         if (!bridged && !ModFolders().All(Directory.Exists))
         {
-            problem = "Neither the accessibility bridge nor the fallback script mod is installed in "
-                      + _config.GameDirectory + ". Run the installer again, then try again.";
+            problem = Strings.T("launch.no_mod", _config.GameDirectory);
             return false;
         }
 
